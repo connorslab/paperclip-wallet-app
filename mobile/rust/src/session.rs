@@ -1127,17 +1127,18 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 				let anchor = estimate.fee.max(ark::exit_policy::paperclip_funding().anchor());
 				let miner_fee = ark::exit_policy::paperclip_funding().miner_fee();
 				let reserve = anchor.checked_add(miner_fee).context("reserve overflow")?.to_sat();
-				let net = amount.checked_sub(reserve).context("deposit is below the Ark recovery reserve")?;
+				let net = ark::fees::validate_and_subtract_fee(Amount::from_sat(amount), Amount::from_sat(reserve))?.to_sat();
 				let (key, _) = w.derive_store_next_keypair().await?;
 				let (address, expiry) = w.board_funding_address(&key).await?;
 				let mut source = funding.onchain.write().await;
 				source.sync(&backend).await?;
 				let mut psbt = source.prepare_tx(&[(address.clone(), Amount::from_sat(amount))], backend.fee_rates().await.regular).await?;
-				drop(source);
 				crate::hardware::prepare_board(&mut psbt)?;
 				let fee = psbt.fee()?.to_sat();
 				let bytes = psbt.serialize();
 				ensure!(bytes.len() <= crate::hardware::MAX_TRANSFER, "Transaction is too large for QR signing");
+				source.persist().await?;
+				drop(source);
 				let result = json!({"psbt": STANDARD.encode(bytes), "address": address.to_string(), "request_id": psbt.unsigned_tx.compute_txid().to_string(),
 					"amount_sat": amount, "total_sat": amount.checked_add(fee).context("amount overflow")?,
 					"network_fee_sat": fee, "reserve_sat": reserve, "net_sat": net,
@@ -1184,7 +1185,7 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 				let estimate = w.estimate_board_offchain_fee(Amount::from_sat(amount)).await?;
 				let reserve = estimate.fee.max(ark::exit_policy::paperclip_funding().anchor())
 					.checked_add(ark::exit_policy::paperclip_funding().miner_fee()).context("reserve overflow")?.to_sat();
-				let net = amount.checked_sub(reserve).context("board amount below recovery reserve")?;
+				let net = ark::fees::validate_and_subtract_fee(Amount::from_sat(amount), Amount::from_sat(reserve))?.to_sat();
 				let (key, _) = w.derive_store_next_keypair().await?;
 				let (address, expiry) = w.board_funding_address(&key).await?;
 				let psbt = onchain.write().await.prepare_tx(&[(address, Amount::from_sat(amount))], w.chain().fee_rates().await.regular).await?;
@@ -1300,8 +1301,10 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 				let (mut psbt, amount) = prepare_payment(&mut chain, address, &request, w.chain().fee_rates().await.regular).await?;
 				crate::hardware::prepare(&mut psbt)?;
 				let fee = psbt.fee()?.to_sat();
-				let encoded = STANDARD.encode(psbt.serialize());
-				ensure!(psbt.serialize().len() <= crate::hardware::MAX_TRANSFER, "Transaction is too large for QR signing; use fewer inputs");
+				let bytes = psbt.serialize();
+				ensure!(bytes.len() <= crate::hardware::MAX_TRANSFER, "Transaction is too large for QR signing; use fewer inputs");
+				chain.persist().await?;
+				let encoded = STANDARD.encode(bytes);
 				*hardware_request = Some(HardwareRequest { psbt, time: Instant::now(), signed: None });
 				Ok(json!({"psbt": encoded, "amount_sat": amount, "fee_sat": fee, "total_sat": amount.checked_add(fee).context("amount overflow")?}))
 			},

@@ -9,6 +9,7 @@ use bitcoin::{Network, Psbt, ScriptBuf, Transaction, TxOut, Witness, VarInt, opc
 use bitcoin::consensus::{deserialize, Decodable, Encodable};
 use bitcoin::secp256k1::{self, Secp256k1};
 use bitcoin_ext::unified::{self, Execution};
+use server_rpc::MAX_NB_BOARD_FUNDING_INPUTS;
 
 pub const MAX_TRANSFER: usize = 160 * 1024;
 
@@ -282,6 +283,8 @@ fn script_pushes(script: &ScriptBuf) -> anyhow::Result<Vec<Vec<u8>>> {
 }
 
 pub fn prepare_board(psbt: &mut Psbt) -> anyhow::Result<()> {
+	ensure!(psbt.unsigned_tx.input.len() <= MAX_NB_BOARD_FUNDING_INPUTS,
+		"Ark boarding accepts up to {MAX_NB_BOARD_FUNDING_INPUTS} funding inputs. Choose a smaller deposit or consolidate coins first");
 	ensure!(prevouts(psbt)?.iter().all(|out| out.script_pubkey.is_p2wpkh() || out.script_pubkey.is_p2tr()),
 		"Ark QR boarding requires a native SegWit (BIP84) or Taproot (BIP86) account so its funding transaction ID stays stable");
 	prepare(psbt)
@@ -446,6 +449,32 @@ mod tests {
 		if let Ok(path) = std::env::var("PAPERCLIP_HARDWARE_FIXTURES") {
 			std::fs::write(path, serde_json::to_vec_pretty(&requests).unwrap()).unwrap();
 		}
+	}
+
+	#[test]
+	fn ark_qr_enforces_the_server_input_limit_before_signing() {
+		let fixture = &fixtures()[2];
+		let mut psbt = Psbt::deserialize(&STANDARD.decode(fixture["original"].as_str().unwrap()).unwrap()).unwrap();
+		// Distinct outputs of the same synthetic transaction fund this request.
+		let mut parent = psbt.inputs[0].non_witness_utxo.clone().unwrap();
+		let output = prevouts(&psbt).unwrap()[0].clone();
+		parent.output = vec![output; MAX_NB_BOARD_FUNDING_INPUTS + 1];
+		let mut input = psbt.inputs[0].clone();
+		input.non_witness_utxo = Some(parent.clone());
+		let mut vin = psbt.unsigned_tx.input[0].clone();
+		vin.previous_output.txid = parent.compute_txid();
+		psbt.inputs.clear();
+		psbt.unsigned_tx.input.clear();
+		for vout in 0..MAX_NB_BOARD_FUNDING_INPUTS {
+			vin.previous_output.vout = vout as u32;
+			psbt.unsigned_tx.input.push(vin.clone());
+			psbt.inputs.push(input.clone());
+		}
+		prepare_board(&mut psbt).unwrap();
+		vin.previous_output.vout = MAX_NB_BOARD_FUNDING_INPUTS as u32;
+		psbt.unsigned_tx.input.push(vin);
+		psbt.inputs.push(input);
+		assert!(prepare_board(&mut psbt).unwrap_err().to_string().contains("funding inputs"));
 	}
 
 	#[test]
