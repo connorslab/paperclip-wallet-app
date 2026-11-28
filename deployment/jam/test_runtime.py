@@ -327,6 +327,19 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(self.client.get(target).status_code,409)
         self.backend.broadcast_transaction.assert_not_awaited()
 
+    def test_external_bond_is_visible_but_cannot_start_hosted_withdrawal(self):
+        bond, _ = self.bond_withdrawal()
+        self.backend.get_median_time_past.return_value = bond.locktime + 1
+        with patch.object(self.wallet, 'get_key_for_address', return_value=None):
+            inventory = self.client.get(self.base.replace('/payments', '/bonds')).json()
+            self.assertFalse(inventory['bonds'][0]['signable'])
+            with patch('paperclip_jam.adapter.prepare_direct_send', new_callable=AsyncMock) as prepare:
+                response = self.client.post(self.base, json=self.body)
+                self.assertEqual(response.status_code, 409)
+                self.assertIn('cannot sign for this bond', response.json()['message'])
+                prepare.assert_not_awaited()
+        self.backend.broadcast_transaction.assert_not_awaited()
+
     def test_withdrawal_rejects_changed_value_and_never_repeats_lost_submission(self):
         bond, _ = self.bond_withdrawal()
         self.backend.get_median_time_past.return_value = bond.locktime + 1

@@ -382,8 +382,8 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
                                     inventory.bonds.forEach { coin ->
                                         Text("${java.text.NumberFormat.getIntegerInstance().format(coin.valueSat)} sats",style=MaterialTheme.typography.titleMedium)
                                         Text("Unlocks ${coin.unlockDescription}",style=MaterialTheme.typography.bodySmall)
-                                        Text(coin.outpoint,style=MaterialTheme.typography.bodySmall)
-                                        Text(when { coin.frozen -> "Frozen in Jam"; !coin.signable -> "Signer unavailable"; coin.confirmations == 0L -> "Awaiting confirmation"; coin.locktime >= inventory.chainTime -> "Locked · waiting for chain time"; else -> "Ready to withdraw" },style=MaterialTheme.typography.bodySmall)
+                                        androidx.compose.foundation.text.selection.SelectionContainer { Text(coin.outpoint,style=MaterialTheme.typography.bodySmall) }
+                                        Text(when { !coin.signable -> "This Jam wallet cannot sign for this bond. Check which wallet controls the bond key."; coin.frozen -> "Frozen in Jam"; coin.confirmations == 0L -> "Awaiting confirmation"; coin.locktime >= inventory.chainTime -> "Locked · waiting for chain time"; else -> "Ready to withdraw" },style=MaterialTheme.typography.bodySmall)
                                         if (coin.canWithdraw(inventory.chainTime)) WalletPrimaryButton(enabled = !busy && !running && client?.canDiscardReviews == true, onClick = { sendBond = null; sendWithdrawal = coin; makerPage = null; showSend = true }) { Text("Review withdrawal") }
                                         HorizontalDivider()
                                     }
@@ -391,7 +391,7 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
                                     Text("Maturity uses your node’s chain time. Withdrawals are checked again before review and broadcast.",style=MaterialTheme.typography.bodySmall)
                                 }
                                 Text("Create a new bond",style=MaterialTheme.typography.titleMedium)
-								Text("A bond locks coins until your chosen month. It may help your maker get selected; earnings are not guaranteed.")
+								Text("Your Jam wallet holds the withdrawal key. Back it up before locking coins until your chosen month.")
 								BondMonthPicker(bondMonth, enabled = !busy) { bondMonth = it; bondAddress = null }
 								Text("Unlocks on the first day at 00:00 UTC. Creating the address sends no funds.", style = MaterialTheme.typography.bodySmall)
 								WalletPrimaryButton(enabled = !busy, onClick = {

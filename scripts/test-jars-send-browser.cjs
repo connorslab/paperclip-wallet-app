@@ -43,7 +43,10 @@ for(const item of inventories) {
        assert.equal(body.wallet,'fixture.jmdat');assert.equal(body.token,'fixture-jam-token');
        if(body.operation==='status')value={session:true,wallet_name:'fixture.jmdat',maker_running:false,coinjoin_in_process:false,rescanning:false};
        else if(body.operation==='coins')value={jars,utxos:[{mixdepth:1,utxo:'2'.repeat(64)+':1',confirmations:1,frozen:false,value:20000}]};
-       else if(body.operation==='bonds')value=inventories[0].inventory;
+       else if(body.operation==='bonds') {
+        value=structuredClone(inventories[0].inventory);
+        value.bonds.push({...value.bonds[0],outpoint:'3'.repeat(64)+':0',signable:false,frozen:true});
+       }
        else if(body.operation==='bond_address')value={address:'bcrt1qsyntheticrecipient',wallet:body.wallet,lock_month:body.lock_month};
        else if(body.operation==='prepare_payment') {
         await new Promise(resolve=>setTimeout(resolve,500));
@@ -68,6 +71,9 @@ for(const item of inventories) {
    await page.locator('#jam-dashboard').waitFor({state:'visible'});
    if(withdrawal) {
     await page.locator('[data-jam-tool-open="bond"]').click();await page.locator('#jam-bonds-load').click();
+    const external=page.locator('#jam-bonds article').filter({hasText:'This Jam wallet cannot sign for this bond'});
+    await external.waitFor();
+    assert.equal(await external.getByRole('button').count(),0);
     await page.getByRole('button',{name:'Review withdrawal',exact:true}).click();
     assert(await page.locator('#jam-send-amount').getAttribute('readonly') !== null);assert(await page.locator('#jam-send-coinjoin').isHidden());
     await page.locator('#jam-send-address').fill('bcrt1qsyntheticrecipient');

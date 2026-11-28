@@ -679,8 +679,8 @@ struct JoinBlaketView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Bond value", value: "\(coin.value_sat.formatted()) sats")
                         Text("Unlocks \(coin.unlockDescription)").font(.caption)
-                        Text(coin.outpoint).font(.caption2.monospaced()).lineLimit(1).truncationMode(.middle)
-                        Text(coin.frozen ? "Frozen in Jam" : !coin.signable ? "Signer unavailable" : coin.confirmations == 0 ? "Awaiting confirmation" : coin.locktime >= inventory.chain_time ? "Locked · waiting for chain time" : "Ready to withdraw").font(.caption).foregroundStyle(PaperclipTheme.muted)
+                        Text(coin.outpoint).font(.caption2.monospaced()).textSelection(.enabled)
+                        Text(!coin.signable ? "This Jam wallet cannot sign for this bond. Check which wallet controls the bond key." : coin.frozen ? "Frozen in Jam" : coin.confirmations == 0 ? "Awaiting confirmation" : coin.locktime >= inventory.chain_time ? "Locked · waiting for chain time" : "Ready to withdraw").font(.caption).foregroundStyle(PaperclipTheme.muted)
                         if coin.canWithdraw(chainTime: inventory.chain_time), let jar = model.jars.first(where: { $0.id == 0 }) {
                             Button("Review withdrawal") { sendContext = SendContext(jar: jar, withdrawal: coin) }
                                 .buttonStyle(WalletPrimaryButtonStyle()).disabled(!model.canSend || model.session?.maker_running == true)
@@ -692,7 +692,7 @@ struct JoinBlaketView: View {
                 Text("Maturity uses your node’s chain time. Withdrawals are checked again before review and broadcast.").font(.caption).foregroundStyle(PaperclipTheme.muted)
             }
             Text("Create a new bond").font(.headline)
-            Text("A bond locks coins until your chosen month. It may help your maker get selected; earnings are not guaranteed.").font(.subheadline)
+            Text("Your Jam wallet holds the withdrawal key. Back it up before locking coins until your chosen month.").font(.subheadline)
             LabeledContent("Unlock month") {
                 Picker("Unlock month", selection: $bondNumber) {
                     Text("Choose month").tag(0)

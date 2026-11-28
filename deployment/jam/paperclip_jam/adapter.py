@@ -96,6 +96,8 @@ class JamAdapter:
             coin = by_outpoint.get(selected[0])
             if coin is None or coin.confirmations <= 0 or coin.locktime is None or coin.locktime != request['bond_locktime']:
                 raise PaymentConflict('Selected bond or unlock date changed')
+            if not _is_signable_fidelity_bond(self.wallet, coin):
+                raise PaymentConflict('This Jam wallet cannot sign for this bond. Check which wallet controls the bond key.')
         elif selected and any(by_outpoint.get(point) is None or by_outpoint[point].locktime is not None for point in selected):
             raise PaymentConflict('Ordinary jar sends cannot include bond coins')
         prepared = await prepare_direct_send(wallet=self.wallet, backend=backend,

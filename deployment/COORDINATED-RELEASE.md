@@ -478,8 +478,10 @@ QR Signer setup and payment instructions name both privkeyio XBT SeedSigner and
 Paperclip XBT Krux across the mobile and shared desktop clients. Actual signer
 source generates the public test vectors for all five jar paths and bond funding;
 seven shared verification tests pass. The verifier also checks Jam's exact CLTV
-bond witness, including dates after 2038. This does not establish hardware bond
-withdrawal support: SeedSigner's pinned review parser rejects that script, and
+bond witness, including dates after 2038. On November 28 an isolated XBT Knots
+regtest node rejected two Krux-signed withdrawals before maturity and confirmed
+both after chain time passed their 2030 and 2040 unlock dates. Paperclip finalized
+each signed PSBT. SeedSigner's pinned review parser rejects that script, and
 Krux's complete descriptor/review workflow remains unaccepted. Physical camera
 round trips and cold-bond registration/certificate delegation remain release gates.
 
