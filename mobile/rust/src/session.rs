@@ -128,7 +128,10 @@ mod tests {
 				assert_eq!(psbt.unsigned_tx.output[0].script_pubkey,dest.script_pubkey());
 				assert_eq!(amount+psbt.fee().unwrap().to_sat(),70000);
 				psbt = OnchainWalletTrait::sign_psbt(&mut w, psbt).await.unwrap();
-				assert!(psbt.fee().unwrap().to_sat() >= psbt.clone().extract_tx().unwrap().vsize() as u64 * 2);
+				// FeeRate is sat/kwu: round the fee once, not the vsize before multiplying.
+				let signed_weight = psbt.clone().extract_tx().unwrap().weight();
+				let required_fee = bitcoin::FeeRate::from_sat_per_vb(2).unwrap() * signed_weight;
+				assert!(psbt.fee().unwrap() >= required_fee, "account={account:?} fee={} required={required_fee}", psbt.fee().unwrap());
 				let (_,higher_fee_amount) = prepare_payment(&mut w,dest,&json!({"send_max":true}),bitcoin::FeeRate::from_sat_per_vb(10).unwrap()).await.unwrap();
 				assert!(higher_fee_amount < amount);
 			}
