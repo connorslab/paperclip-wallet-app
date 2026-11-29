@@ -150,6 +150,22 @@ jobs:
           done
           sudo dpkg -r paperclip-wallet
           test ! -e /usr/bin/paperclip-wallet
+      - name: Verify declared desktop dependencies in a clean Ubuntu container
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/paperclip-wallet-0.2.0.deb:/tmp/paperclip.deb:ro" ubuntu:24.04 sh -ec '
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/paperclip.deb
+            useradd --create-home wallet-test
+            runuser -u wallet-test -- paperclip-wallet --help
+            runuser -u wallet-test -- /usr/lib/paperclip-wallet/bin/paperclip-walletd --version
+            runuser -u wallet-test -- /usr/lib/paperclip-wallet/lib/PaperclipTor/tor/tor --version
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-linux-deb-install-test
+          path: ${{ runner.temp }}/paperclip-wallet-0.2.0.deb
+          retention-days: 7
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

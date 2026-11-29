@@ -40,6 +40,7 @@ Architecture: $arch
 Maintainer: Paperclip Holdings LLC
 Section: utils
 Priority: optional
+Depends: libc6, libgcc-s1, libstdc++6, libssl3t64 | libssl3, libsqlite3-0, libfontconfig1, libx11-6, libxext6, libxft2, libxss1, xdg-utils, ca-certificates
 Description: Paperclip desktop XBT wallet with bundled Jars and Tor
 CONTROL
 dpkg-deb --root-owner-group -Zgzip -z1 --build "$root" "$stage/candidate.deb"

@@ -180,3 +180,9 @@ jobs:
         timeout-minutes: 20
         run: |
           ./deployment/desktop/windows/test-installer.ps1 -Bundle "$env:RUNNER_TEMP/app with jars" -Output "$env:RUNNER_TEMP/installer"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows-exe-install-test
+          path: ${{ runner.temp }}/installer/Paperclip-Wallet-0.2.0-windows-x64.exe
+          retention-days: 7
+          if-no-files-found: error
