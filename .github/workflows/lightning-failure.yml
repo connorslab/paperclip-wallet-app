@@ -137,6 +137,19 @@ jobs:
           "$RUNNER_TEMP/Relocated Jars Preview/bin/paperclip-preview" --help
           python3 deployment/desktop/test_managed_jam.py --python "$RUNNER_TEMP/Relocated Jars Preview/lib/PaperclipJars/PaperclipJars" --binary "$RUNNER_TEMP/Relocated Jars Preview/bin/paperclip-walletd" --tor "$RUNNER_TEMP/Relocated Jars Preview/lib/PaperclipTor/tor/tor" -v
           xvfb-run -a "$RUNNER_TEMP/Frozen Linux Helpers/PaperclipLauncherQA/PaperclipLauncherQA" --binary "$RUNNER_TEMP/Relocated Jars Preview/bin/paperclip-walletd" --jam-executable "$RUNNER_TEMP/Relocated Jars Preview/lib/PaperclipJars/PaperclipJars" --tor-runtime "$RUNNER_TEMP/Relocated Jars Preview/lib/PaperclipTor" --screenshots "$RUNNER_TEMP/linux-jars-screenshots" -v
+      - name: Install and upgrade the Debian package in the disposable runner
+        run: |
+          set -euo pipefail
+          for version in 0.1.99 0.2.0; do
+            package="$RUNNER_TEMP/paperclip-wallet-$version.deb"
+            deployment/desktop/linux/build-deb.sh "$RUNNER_TEMP/Relocated Jars Preview" "$version" "$package"
+            sudo dpkg -i "$package"
+            test "$(dpkg-query -W -f='${Version}' paperclip-wallet)" = "$version"
+            /usr/bin/paperclip-wallet --help
+            cmp "$RUNNER_TEMP/Relocated Jars Preview/bin/paperclip-walletd" /usr/lib/paperclip-wallet/bin/paperclip-walletd
+          done
+          sudo dpkg -r paperclip-wallet
+          test ! -e /usr/bin/paperclip-wallet
       - uses: actions/upload-artifact@v4
         if: always()
         with:
