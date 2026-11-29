@@ -14,8 +14,10 @@ struct USDValue: View {
                 if hidden { Text("•••• USD") }
                 else if let sats, let usd = price.usd, let updated = price.updated, now.timeIntervalSince(updated) < 86400 {
                     let stale = now.timeIntervalSince(updated) > 900
-                    Text("≈ " + (Double(sats) / 100_000_000 * usd).formatted(.currency(code: "USD")) + " USD" + (stale ? " · stale rate" : ""))
-                        .accessibilityLabel("Approximate US dollar value " + (Double(sats) / 100_000_000 * usd).formatted(.currency(code: "USD")) + (stale ? ", stale exchange rate" : ""))
+                    let dollars: Double = Double(sats) / 100_000_000 * usd
+                    let formattedUSD: String = dollars.formatted(.currency(code: "USD"))
+                    Text("≈ " + formattedUSD + " USD" + (stale ? " · stale rate" : ""))
+                        .accessibilityLabel("Approximate US dollar value " + formattedUSD + (stale ? ", stale exchange rate" : ""))
                 } else if sats == nil {
                     Text("USD estimate pending balance")
                 } else {
