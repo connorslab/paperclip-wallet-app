@@ -42,11 +42,11 @@ payment, restore or upgrade acceptance.
 
 ## Linux and release manifests
 
-The Ed25519 release key is `linux-release-public.asc`.
-Fingerprint: `EA034CC6E0E048811266E8E9D95A43AAA5171575`.
-The signing identity is `Paperclip Wallet Releases`, with a two-year expiration.
-Verify detached signatures and checksums against this reviewed public key.
-Renew the existing identity before expiry; do not silently replace it.
+Use the Paperclip Holdings LLC key and signing subkey specified in
+[the release signing policy](../../RELEASE-SIGNING.md) for new APK and desktop
+checksum manifests. The signer uses the configured GnuPG keyring and performs
+an independent verification against the public key in the repository root.
+The archived `linux-release-public.asc` authenticates historical test manifests.
 
 ## Private storage and recovery
 

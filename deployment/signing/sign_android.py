@@ -2,7 +2,6 @@
 """Sign immutable local candidates; this command does not publish or certify acceptance."""
 import argparse
 import hashlib
-import json
 import os
 import ssl
 from pathlib import Path
@@ -20,6 +19,24 @@ def run(arguments, **kwargs):
 def certificate_der(data):
     """Compare certificate identities independently of checkout line endings."""
     return ssl.PEM_cert_to_DER_cert(data.decode('ascii').strip())
+
+
+def sign_manifest(manifest, public_key):
+    primary = 'AC121D21CE3BB408763DD608165128AF9E2F3216'
+    subkey = 'C286AC4A28045C7BDFDB4EA88DB2EC047CA729C5'
+    signature = manifest.with_suffix('.asc')
+    # Use the maintainer's GPG keyring and agent. Unattended builds must fail
+    # if the release key is unavailable or needs interactive authentication.
+    run(['gpg', '--batch', '--no-tty', '--pinentry-mode', 'error', '--local-user', subkey + '!',
+         '--armor', '--output', signature, '--detach-sign', manifest], stdin=subprocess.DEVNULL)
+    with tempfile.TemporaryDirectory(prefix='pc-verify-', dir='/tmp') as verify:
+        gpg = ['gpg', '--homedir', verify, '--batch', '--no-autostart']
+        run([*gpg, '--import', public_key])
+        status = run([*gpg, '--status-fd', '1', '--verify', signature, manifest])
+        signatures = [line.split() for line in status.decode('ascii', errors='replace').splitlines()
+                      if line.startswith('[GNUPG:] VALIDSIG ')]
+        if len(signatures) != 1 or signatures[0][2] != subkey or signatures[0][-1] != primary:
+            raise RuntimeError('Checksum signature does not match the Paperclip release identity.')
 
 
 def main():
@@ -74,17 +91,7 @@ def main():
             results[output.name] = hashlib.sha256(output.read_bytes()).hexdigest()
             password_file.unlink()
         (args.output / 'SHA256SUMS').write_text(''.join(f'{digest}  {name}\n' for name, digest in results.items()))
-        fingerprint = json.loads((args.signing_home / 'identity.json').read_text())['linux_fingerprint']
-        expected = 'EA034CC6E0E048811266E8E9D95A43AAA5171575'
-        if fingerprint != expected:
-            raise RuntimeError('Release manifest signer changed.')
-        password = run([args.signing_home / 'keychain-helper', 'read', 'linux-release'])
-        run(['gpg', '--homedir', args.signing_home / 'gnupg', '--batch', '--no-tty', '--pinentry-mode', 'loopback', '--passphrase-fd', '0', '--local-user', fingerprint, '--armor', '--detach-sign', args.output / 'SHA256SUMS'], input=password + b'\n')
-        # GnuPG checks a Unix socket path even with --no-autostart. Keep this
-        # public-only verification directory short on macOS.
-        with tempfile.TemporaryDirectory(prefix='pc-verify-', dir='/tmp') as verify:
-            run(['gpg', '--homedir', verify, '--batch', '--no-autostart', '--import', source / 'linux-release-public.asc'])
-            run(['gpg', '--homedir', verify, '--batch', '--no-autostart', '--verify', args.output / 'SHA256SUMS.asc', args.output / 'SHA256SUMS'])
+        sign_manifest(args.output / 'SHA256SUMS', source.parents[1] / 'paperclip-release-signing-key.asc')
     print('Candidate and release manifest signatures verified. Candidates are not published.')
 
 
