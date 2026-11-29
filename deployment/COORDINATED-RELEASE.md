@@ -12,7 +12,23 @@ The release version and date are not assigned yet. The current version numbers
 not a completed unified release. Do not reuse an uploaded build number, rewrite an
 existing release tag, or replace a published binary in place.
 
-## Current acceptance summary: 2026-11-17
+## First-release verification, November 29, 2026
+
+The coordinated release remains on hold. These checks update the November 17
+matrix. Installed-device, settlement, recovery and publisher acceptance below
+still apply.
+
+| Platform | Latest evidence |
+| --- | --- |
+| iOS | Native device archive 0.2.0 (80), 135 simulator tests with one skip, and a fresh import, relaunch and address-generation UI test passed. Distribution signing and resolution of the existing App Store review are open. |
+| Android | Direct APK verified against the release Android certificate on arm64 and x86_64. An in-place upgrade and cold launch passed. All 56 device tests passed on local API 36 and [CI passed on API 35 and 36](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46289915672). Detached checksum signing with the published release key is pending. |
+| StartOS | Both signed 0.10.0:16 archives matched the expected wrapper, wallet source and signer; all archived files were read successfully. Installed host upgrade, backup, restore and phone pairing still require acceptance. [Package build](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/46290004872) |
+| Umbrel | Nonpublishing builds exercised the wallet and bundled Jars on AMD64 and ARM64. Installed Umbrel upgrade, restore and phone pairing still require acceptance. [Container verification](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46290757031) |
+| Windows | Per-user EXE passed install, upgrade and uninstall with a retained data marker. Public distribution requires a publisher signature and timestamp. [Windows installer verification](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46292785964) |
+| macOS | Versioned ARM64 app passed relocation, Jars isolation, crash recovery, strict ad hoc signature verification and a read-only DMG mount. Developer ID signing and notarization remain open. |
+| Linux | Initial Debian package installed and upgraded on the build host, but its Nix-built daemon failed to launch in clean Ubuntu. The corrected package uses the optimized Debian-built hosted daemon. Its installation, upgrade and clean Ubuntu 24.04 startup checks passed. Detached release signing remains open. [Clean-system verification](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46294725069) |
+
+## November 17 acceptance summary
 
 The coordinated release is not ready. The table separates completed automated
 checks from the required implementation and acceptance work. Results apply to
