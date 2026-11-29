@@ -14,6 +14,12 @@ case "$(LC_ALL=C readelf -h "$bundle/bin/paperclip-walletd" | sed -n 's/^ *Machi
     'Advanced Micro Devices X86-64:amd64'|'AArch64:arm64') ;;
     *) echo "Bundle architecture does not match the build host" >&2; exit 1 ;;
 esac
+# A Nix-built ELF can run on the build host but fail immediately on Ubuntu.
+daemon=$bundle/bin/paperclip-walletd
+if LC_ALL=C readelf -lW "$daemon" | grep 'Requesting program interpreter' | grep -q '/nix/store/'; then
+    echo "The wallet daemon requires the Nix store. Use the portable distribution daemon." >&2
+    exit 1
+fi
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 root=$stage/root
