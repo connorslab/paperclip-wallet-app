@@ -13,15 +13,8 @@ final class PreviewTests: XCTestCase {
             XCTAssertTrue(words.waitForExistence(timeout: 5))
             words.tap()
             let seed = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
-            var entered = ""
-            for word in seed.split(separator: " ") {
-                let next = entered.isEmpty ? String(word) : " " + word
-                words.typeText(next)
-                entered += next
-                let inputMatches = NSPredicate(format: "value == %@", entered)
-                expectation(for: inputMatches, evaluatedWith: words)
-                waitForExpectations(timeout: 5)
-            }
+            // Validate the public receive result without reading the private editor through accessibility.
+            words.typeText(seed)
             let importWallet = app.buttons["Import wallet"]
             expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: importWallet)
             waitForExpectations(timeout: 5)
