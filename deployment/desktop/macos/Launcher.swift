@@ -46,16 +46,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
 	private let nodeSettings = NSButton(title: "Jars node settings…", target: nil, action: nil)
 
 	func applicationDidFinishLaunching(_ notification: Notification) {
+		let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Paperclip Preview"
 		let applicationMenu = NSMenu()
 		let item = NSMenuItem()
 		applicationMenu.addItem(item)
 		let menu = NSMenu()
-		menu.addItem(withTitle: "Quit Paperclip Preview", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+		menu.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 		item.submenu = menu
 		NSApp.mainMenu = applicationMenu
 		window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 420),
 			styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-		window.title = "Paperclip Preview"
+		window.title = appName
 		window.isReleasedWhenClosed = false
 		let icon = NSImageView(image: NSImage(systemSymbolName: "paperclip", accessibilityDescription: "Paperclip")!)
 		icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 34, weight: .medium)
@@ -77,7 +78,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
 		note.font = .systemFont(ofSize: 12)
 		note.textColor = .secondaryLabelColor
 		note.alignment = .center
-		let preview = NSTextField(labelWithString: "Development preview")
+		let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+		let footer = version.flatMap { $0 == "0.0.0" ? nil : "Version \($0)" } ?? "Development preview"
+		let preview = NSTextField(labelWithString: footer)
 		preview.font = .systemFont(ofSize: 11)
 		preview.textColor = .tertiaryLabelColor
 		nodeSettings.target = self; nodeSettings.action = #selector(manageNode)

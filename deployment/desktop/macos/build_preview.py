@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tor_runtime import copy_runtime as copy_tor_runtime
 
 
-def build(binary, python, output, jam_python=None, helpers=None, tor_runtime=None):
+def build(binary, python, output, jam_python=None, helpers=None, tor_runtime=None, release_version=None):
+    if release_version is not None:
+        if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){2}', release_version):
+            raise ValueError('Supply a three-part numeric macOS release version.')
+        if helpers is None or tor_runtime is None or python is not None or jam_python is not None:
+            raise ValueError('A distribution bundle requires the frozen helpers and bundled Tor.')
     if sys.platform != 'darwin':
         raise RuntimeError('Build this preview with native Apple tools on macOS.')
     if output.exists() or output.is_symlink():
@@ -81,11 +87,12 @@ def build(binary, python, output, jam_python=None, helpers=None, tor_runtime=Non
             provenance['tor'] = copy_tor_runtime(tor_runtime, resources / 'PaperclipTor')
             configuration['bundledTor'] = True
         (resources / 'runtime.json').write_text(json.dumps(configuration))
+        app_name = 'Paperclip Wallet' if release_version else 'Paperclip Preview'
         with (contents / 'Info.plist').open('wb') as file:
             plistlib.dump({
-                'CFBundleName':'Paperclip Preview', 'CFBundleDisplayName':'Paperclip Preview',
-                'CFBundleExecutable':'PaperclipLauncher', 'CFBundleIdentifier':'org.paperclip.wallet.desktop.preview',
-                'CFBundlePackageType':'APPL', 'CFBundleVersion':'1', 'CFBundleShortVersionString':'0.0.0',
+                'CFBundleName':app_name, 'CFBundleDisplayName':app_name,
+                'CFBundleExecutable':'PaperclipLauncher', 'CFBundleIdentifier':'org.paperclip.wallet.desktop' if release_version else 'org.paperclip.wallet.desktop.preview',
+                'CFBundlePackageType':'APPL', 'CFBundleVersion':'1', 'CFBundleShortVersionString':release_version or '0.0.0',
                 'LSMinimumSystemVersion':'13.0', 'NSPrincipalClass':'NSApplication',
                 'NSHighResolutionCapable':True,
             }, file)
@@ -95,7 +102,7 @@ def build(binary, python, output, jam_python=None, helpers=None, tor_runtime=Non
         subprocess.run(['codesign', '--force', '--sign', '-', str(app)], check=True)
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
         app.rename(output)
-    print('Built ad-hoc signed native Mac preview; release signing and notarization remain required.')
+    print('Built native Mac app with an ad hoc signature. Distribution requires Developer ID signing and notarization.')
 
 
 if __name__ == '__main__':
@@ -104,9 +111,10 @@ if __name__ == '__main__':
     parser.add_argument('--python', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--jam-python', type=Path)
+    parser.add_argument('--release-version', help='Set distribution metadata on the ad hoc app before Developer ID signing.')
     parser.add_argument('--helpers', type=Path)
     parser.add_argument('--tor-runtime', type=Path)
     args = parser.parse_args()
     if args.helpers and (args.python or args.jam_python):
         parser.error('Choose built helpers or development interpreters')
-    build(args.binary.resolve(strict=True), args.python.resolve(strict=True) if args.python else None, args.output.absolute(), args.jam_python.absolute() if args.jam_python else None, args.helpers.resolve(strict=True) if args.helpers else None, args.tor_runtime.absolute() if args.tor_runtime else None)
+    build(args.binary.resolve(strict=True), args.python.resolve(strict=True) if args.python else None, args.output.absolute(), args.jam_python.absolute() if args.jam_python else None, args.helpers.resolve(strict=True) if args.helpers else None, args.tor_runtime.absolute() if args.tor_runtime else None, release_version=args.release_version)

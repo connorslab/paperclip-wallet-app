@@ -542,3 +542,11 @@ its owned session, then opens the editor. Review the replacement address, accoun
 Tor and certificate choices before confirming. Cancel keeps the saved connection;
 a failed shutdown prevents the automatic transition. Initial setup never invokes
 replacement. Installed-host and native-platform acceptance remain separate.
+
+
+For the macOS distribution build, pass `--release-version 0.2.0` to
+`macos/build_preview.py` together with `--helpers` and `--tor-runtime`. This
+sets the bundle identifier to `org.paperclip.wallet.desktop` and labels the
+launcher with the supplied version. The resulting app has an ad hoc signature
+for local acceptance. Developer ID signing and notarization are still required
+for distribution.
