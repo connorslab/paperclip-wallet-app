@@ -78,7 +78,7 @@ struct SetupView: View {
                         WalletSection {
                             Button { importing = true } label: {
                                 WalletNavigationRow("Import seed words", subtitle: "Restore with a 12- or 24-word phrase", icon: "key")
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).accessibilityIdentifier("import-seed-words")
                             Divider()
                             NavigationLink { BackupView(engine: store.engine, restoreOnly: true) } label: {
                                 WalletNavigationRow("Restore a backup", subtitle: "Recover an encrypted wallet and Ark data", icon: "icloud.and.arrow.down")
