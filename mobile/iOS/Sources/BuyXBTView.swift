@@ -7,26 +7,15 @@ struct BuyXBTView: View {
                 WalletSection {
                     WalletBrand()
                     Text("Find your next XBT.").font(.title2.bold())
-                    Text("This list includes only exchanges selected for non-KYC trading. Buy XBT, then withdraw to your Paperclip on-chain receive address.")
+                    Text("Buy XBT on an external exchange, then withdraw to your Paperclip on-chain receive address.")
                         .foregroundStyle(PaperclipTheme.muted)
                 }
-                WalletSection("Non-KYC exchanges") {
+                WalletSection("Exchange") {
                     exchange("SafeTrade", market: "XBT / USDT", domain: "safetrade.com",
                              url: "https://safetrade.com/exchange/XBT-USDT?type=pro")
-                    Divider()
-                    exchange("NeoxEx", market: "XBT / USDC", domain: "neoxa.exchange",
-                             url: "https://neoxa.exchange/trade/BTCB2_USDC")
-                    Divider()
-                    exchange("NeoxEx", market: "XBT / BTC", domain: "neoxa.exchange",
-                             url: "https://neoxa.exchange/trade/BTCB2_BTC")
-                }
-                WalletSection {
-                    Link("Create a NeoxEx account · Referral link", destination: URL(string: "https://neoxa.exchange/register?ref=NEXE5E25284")!)
-                    Text("New to NeoxEx? Use our referral sign-up link to support Paperclip. The market buttons above open each trading pair directly.")
-                        .font(.caption).foregroundStyle(PaperclipTheme.muted)
                 }
                 WalletSection("Bring it home") {
-                    Text("Choose the Bitcoin BLAKE2b (XBT) network when withdrawing. NeoxEx also uses BTCB2 in its market links.")
+                    Text("Choose the Bitcoin BLAKE2b (XBT) network when withdrawing.")
                     Text("Exchange links open in your browser. Check each exchange’s current verification rules, availability, fees, and withdrawal requirements before depositing. Paperclip does not handle your purchase.")
                         .font(.caption).foregroundStyle(PaperclipTheme.muted)
                 }
