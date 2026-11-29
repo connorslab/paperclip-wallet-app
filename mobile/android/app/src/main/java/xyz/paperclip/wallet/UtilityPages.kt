@@ -111,15 +111,6 @@ internal fun HelpPage(buy: Boolean = false) {
 		TextButton(onClick = { open("https://safetrade.com/exchange/XBT-USDT?type=pro") }) {
 			Text("SafeTrade · XBT/USDT")
 		}
-		TextButton(onClick = { open("https://neoxa.exchange/trade/BTCB2_USDC") }) {
-			Text("NeoxEx · BTCB2/USDC")
-		}
-		TextButton(onClick = { open("https://neoxa.exchange/trade/BTCB2_BTC") }) {
-			Text("NeoxEx · BTCB2/BTC")
-		}
-		TextButton(onClick = { open("https://neoxa.exchange/register?ref=NEXE5E25284") }) {
-			Text("Create NeoxEx account · referral link")
-		}
 	} else {
 		Text(
 			"Contact Paperclip Holdings LLC. Include your app version, Android version and what happened. Never share seed words, private keys, backup recovery keys or node credentials.",

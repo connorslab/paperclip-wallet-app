@@ -44,9 +44,8 @@ address. The app caches the public quote locally.
 
 Experimental Coinjoin uses a Nostr relay, by default relay.kilombino.com. Relay and
 round participants receive protocol data; encryption does not eliminate traffic
-correlation or all transaction linkage. External exchange, referral, explorer,
-GitHub, and other website links are handled by their respective providers. The
-NeoxEx signup link includes a Paperclip referral code.
+correlation or all transaction linkage. External exchange, explorer,
+GitHub, and other website links are handled by their respective providers.
 
 ## Backups and sharing
 
