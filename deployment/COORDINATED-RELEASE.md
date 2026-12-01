@@ -76,9 +76,31 @@ snapshot restored successfully after pausing mainnet header sync in the guest.
 The physical Umbrel came back online and reported umbrelOS 2.0.0. Its
 Paperclip gateway redirected anonymous owner requests and the phone wallet
 lookup to Umbrel login. That phone lookup cannot reach Paperclip on the
-installed configuration. The app inventory and backup history require owner
-access. The installed package version and backup status still need confirmation
-through a trusted owner connection before an in-place candidate upgrade.
+installed configuration. The owner dashboard confirmed Paperclip 0.10.0 on
+x86-64 and showed backup setup with no configured destination. The exported
+public CA matched the fingerprint in the owner's dashboard and verified HTTPS
+on both the dashboard and Paperclip ports. The phone route also redirected
+over verified HTTPS.
+
+The installed PaulsCode Knots companion 29.5.0.0 had a synchronized mainnet
+tip, an active XBT version 2 header and working wallet RPC. It prunes old
+blocks and does not advertise a transaction index. Electrs Pruned was also
+installed. This host needs the candidate's `bitcoin` dependency variant to
+select the existing provider. Live backup and upgrade acceptance are pending.
+
+The AMD64 candidate also passed an isolated test with the installed provider's
+exact 29.5.0.0 image. With pruning enabled and the transaction index disabled,
+the restricted RPC connection created and reloaded a watch-only descriptor
+wallet. Paperclip created and reopened an unfunded Jars wallet with the
+original password and recovery words. The node accepted a rescan of retained
+blocks and returned a pruning error for a rescan that needed discarded blocks.
+
+Paperclip's shared Electrum client negotiated protocol 1.8 with that physical
+Electrs server. It verified linked headers, retrieved the XBT tip and completed
+the batch history test using public unspendable scripts. The server returned
+method-not-found for `mempool.get_info` and omitted package relay from its
+advertised features. These results verify the on-chain reads. Funded Ark use
+through this Electrum endpoint still lacks the required policy evidence.
 
 On loopback, the candidate's gateway rule also passed with the physical
 host's exact umbrelOS 2.0.0 gateway source. A fresh phone grant could read all

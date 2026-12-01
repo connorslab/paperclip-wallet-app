@@ -24,6 +24,13 @@ store in App Store settings and install **Bitcoin Knots** from that store.
 Paperclip connects the bundled Jars service to that node automatically.
 [Kilombino community store](https://github.com/Kilombino/umbrel-store)
 
+On Umbrel installations that already run **Knots (BLAKE2b) Companion** from
+PaulsCode, the package built with `--umbrel-node-app bitcoin` can use that
+existing node. Select the companion as the Bitcoin provider. Version 29.5.0.0
+supports fresh Jars wallets through its descriptor wallet RPC. Restoring an old
+wallet may require an archival node if Knots has already pruned blocks that
+the wallet needs to rescan.
+
 Select **Use installed XBT node** to
 use it for the main wallet as well. An existing main wallet keeps its saved
 connection. Manual RPC setup remains available in wallet settings.
