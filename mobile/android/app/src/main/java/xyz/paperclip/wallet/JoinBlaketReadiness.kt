@@ -13,15 +13,16 @@ internal object JoinBlaketMakerFee {
 
 /** Setup guidance; the daemon still validates the offer and bond. */
 internal data class JoinBlaketMakerReadiness(
-	val terms: Boolean, val funds: Boolean, val bond: Boolean, val server: Boolean, val fresh: Boolean,
+	val terms: Boolean, val funds: Boolean, val bond: Boolean, val server: Boolean, val fresh: Boolean, val hasConfirmedFunds: Boolean,
 ) {
 	val canStart: Boolean get() = terms && funds && bond && server && fresh
-	val completedChecks: Int get() = listOf(terms,funds,bond,server,fresh).count { it }
+	val completedChecks: Int get() = listOf(terms,funds,bond,server,fresh,hasConfirmedFunds).count { it }
 	val nextStep: String get() = when {
 		!fresh -> "Refresh maker status before continuing."
 		!terms -> "Review the minimum amount and fee."
 		!server -> "Wait for Jam to finish its current operation."
-		!funds -> "Fund a jar and wait for confirmation."
+		!hasConfirmedFunds -> "Fund a jar and wait for confirmation."
+		!funds -> "One jar needs to cover your maker minimum."
 		!bond -> "Set up and fund a fidelity bond."
 		else -> "Ready to review. Your server checks final eligibility."
 	}
@@ -36,6 +37,7 @@ internal data class JoinBlaketMakerReadiness(
 				jars.any { it.optLong("bond_sat", -1) > 0 },
 				session?.opt("session") == true && session?.opt("maker_running") == false && session?.opt("rescanning") == false && session?.opt("coinjoin_in_process") == false,
 				session != null && !needsRefresh,
+				jars.any { it.optLong("confirmed_sat", 0) > 0 },
 			)
 		}
 	}

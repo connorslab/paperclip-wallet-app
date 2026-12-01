@@ -2,6 +2,27 @@ package xyz.paperclip.wallet
 
 import org.json.JSONObject
 
+internal data class JarWalletSnapshot(val session: JSONObject, val jars: List<JSONObject>, val fundingCoins: List<JarFundingCoin>)
+
+internal suspend fun JoinBlaketClient.snapshot(auth: JoinBlaketAuthorization, engine: WalletEngine): JarWalletSnapshot {
+	val session = status(auth)
+	val response = request(listOf("wallet", auth.wallet, "utxos"), auth)
+	val jars = engine.joinBlaketJars(response).getJSONArray("jars")
+	return JarWalletSnapshot(session, (0 until jars.length()).map { jars.getJSONObject(it) }, JarFundingCoin.eligible(response.getJSONArray("utxos")))
+}
+
+/** Only called after the shared jar validator accepts this wallet's complete UTXO list. */
+internal data class JarFundingCoin(val outpoint: String, val jar: Int, val value: Long) {
+	companion object {
+		fun eligible(rows: org.json.JSONArray): List<JarFundingCoin> = (0 until rows.length()).mapNotNull { index ->
+			val row = rows.getJSONObject(index)
+			if (row.getLong("confirmations") <= 0 || row.getBoolean("frozen") ||
+				(!row.isNull("locktime") && row.getString("locktime").isNotEmpty()) || row.getLong("value") <= 0) null
+			else JarFundingCoin(row.getString("utxo"), row.getInt("mixdepth"), row.getLong("value"))
+		}
+	}
+}
+
 internal data class JoinBlaketBondCoin(val outpoint: String, val valueSat: Long, val locktime: Long,
 	val confirmations: Long, val frozen: Boolean, val signable: Boolean) {
 	fun canWithdraw(chainTime: Long) = locktime < chainTime && confirmations > 0 && !frozen && signable

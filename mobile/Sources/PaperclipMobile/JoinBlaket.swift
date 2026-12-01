@@ -299,16 +299,18 @@ public enum JoinBlaketMakerFee {
 public struct JoinBlaketMakerReadiness: Sendable {
     public let terms: Bool
     public let funds: Bool
+    public let hasConfirmedFunds: Bool
     public let bond: Bool
     public let server: Bool
     public let fresh: Bool
     public var canStart: Bool { terms && funds && bond && server && fresh }
-    public var completedChecks: Int { [terms, funds, bond, server, fresh].filter { $0 }.count }
+    public var completedChecks: Int { [terms, hasConfirmedFunds, funds, bond, server, fresh].filter { $0 }.count }
     public var nextStep: String {
         if !fresh { return "Refresh maker status before continuing." }
         if !terms { return "Review the minimum amount and fee." }
         if !server { return "Wait for Jam to finish its current operation." }
-        if !funds { return "Fund a jar and wait for confirmation." }
+        if !hasConfirmedFunds { return "Fund a jar and wait for confirmation." }
+        if !funds { return "One jar must cover your minimum CoinJoin amount to start making." }
         if !bond { return "Set up and fund a fidelity bond." }
         return "Ready to review. Your server checks final eligibility."
     }
@@ -320,6 +322,7 @@ public struct JoinBlaketMakerReadiness: Sendable {
         let minimum = sats(minimum) ?? 0, fee = sats(fee)
         let validMinimum = (27_300...2_100_000_000_000_000).contains(minimum)
         terms = validMinimum && (relativeFee.map { JoinBlaketMakerFee.rates.contains($0) && fee == 0 } ?? (fee.map { JoinBlaketMakerFee.fixed.contains($0) && $0 < minimum } ?? false))
+        hasConfirmedFunds = jars.contains { $0.confirmed_sat > 0 }
         funds = validMinimum && jars.contains { $0.confirmed_sat >= minimum }
         bond = jars.contains { $0.bond_sat > 0 }
         server = session?.session == true && session?.maker_running == false && session?.rescanning == false && session?.coinjoin_in_process == false
@@ -467,10 +470,13 @@ public actor JoinBlaketClient {
         let current = try await status(authorization)
         guard !current.coinjoin_in_process, !current.rescanning else { throw JoinBlaketError.invalidResponse }
         try JoinBlaketBond.validate(month: month)
-        struct Response: Decodable { let address: String }
-        let address = try JSONDecoder().decode(Response.self, from: await request(["wallet", authorization.wallet, "address", "timelock", "new", month], authorization: authorization)).address
-        guard !address.isEmpty, address.utf8.count <= 128, !address.contains(where: { $0.isWhitespace }) else { throw JoinBlaketError.invalidResponse }
-        return address
+        struct Response: Decodable { let address: String; let wallet: String?, lock_month: String? }
+        let result = try JSONDecoder().decode(Response.self, from: await request(["wallet", authorization.wallet, "address", "timelock", "new", month], authorization: authorization))
+        if isPaired {
+            guard result.wallet == authorization.wallet, result.lock_month == month else { throw JoinBlaketError.invalidResponse }
+        }
+        guard !result.address.isEmpty, result.address.utf8.count <= 128, !result.address.contains(where: { $0.isWhitespace }) else { throw JoinBlaketError.invalidResponse }
+        return result.address
     }
     /// The companion retains payment recovery across app and daemon restarts.
     /// A missing companion is an error, never an empty history or a legacy send.

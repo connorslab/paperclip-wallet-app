@@ -49,15 +49,21 @@ internal class JoinBlaketPairing private constructor(val endpoint: String, val w
 			canSend && path == prefix + "paperclip/identity" && body == null -> fields.put("operation","identity")
 			canSend && path == prefix + "paperclip/payments" && body != null -> {
 				val lock = if (body.isNull("bond_locktime")) null else body.get("bond_locktime").also { require(it is Long || it is Int) }.let { (it as Number).toLong() }
-				val points = body.optJSONArray("input_utxos")
-				val point = points?.let { require(it.length() == 1); it.getString(0) }
-				require(body.length() == (if(point != null) 13 else if (lock == null) 11 else 12) && body.get("purpose") == (if(point != null) "withdraw_bond" else if (lock == null) "send" else "fund_bond") && body.get("send_max") == (point != null) && (point == null || body.getLong("amount_sat") == 0L) && body.get("coinjoin") is Boolean && body.get("rbf") == !body.getBoolean("coinjoin"))
-				val draft = JoinBlaketSendDraft(body.getInt("jar"),body.getString("destination"),(if(point == null) body.getLong("amount_sat") else body.getLong("max_total_sat")),body.getLong("fee_rate_millisat_vb"),body.getLong("max_fee_sat"),body.getString("id"),body.getBoolean("coinjoin"),lock,point)
-				require(body.getLong("max_total_sat") == (if(point == null) draft.amountSat + draft.maxFeeSat else draft.amountSat))
+				val inputs = body.optJSONArray("input_utxos")?.let { rows -> (0 until rows.length()).map { rows.getString(it) } }
+				val purpose = body.getString("purpose")
+				val point = if (purpose == "withdraw_bond") requireNotNull(inputs?.singleOrNull()) else null
+				val funding = if (purpose == "fund_bond") inputs else null
+				val sweep = inputs != null
+				require(body.length() == (if(sweep) 13 else if (lock == null) 11 else 12) && body.get("send_max") == sweep &&
+					(!sweep || body.getLong("amount_sat") == 0L) && body.get("coinjoin") is Boolean && body.get("rbf") == !body.getBoolean("coinjoin"))
+				val draft = JoinBlaketSendDraft(body.getInt("jar"),body.getString("destination"),(if(sweep) body.getLong("max_total_sat") else body.getLong("amount_sat")),body.getLong("fee_rate_millisat_vb"),body.getLong("max_fee_sat"),body.getString("id"),body.getBoolean("coinjoin"),lock,point,funding)
+				require(purpose == draft.purpose && draft.sweepsInputs == sweep && body.getLong("max_total_sat") == (if(sweep) draft.amountSat else draft.amountSat + draft.maxFeeSat))
 				val terms = JSONObject()
-				for (key in listOf("jar","destination","amount_sat","fee_rate_millisat_vb","max_fee_sat","coinjoin")) terms.put(key,body.get(key))
+				for (key in listOf("jar","destination","fee_rate_millisat_vb","max_fee_sat","coinjoin")) terms.put(key,body.get(key))
+				terms.put("amount_sat",draft.amountSat)
 				lock?.let { terms.put("bond_locktime",it) }
-				point?.let { terms.put("bond_outpoint",it).put("amount_sat",draft.amountSat) }
+				point?.let { terms.put("bond_outpoint",it) }
+				funding?.let { terms.put("funding_inputs",org.json.JSONArray(it)) }
 				fields.put("operation","prepare_payment").put("payment_id",draft.id).put("send",terms)
 			}
 			canSend && parts.size == 6 && parts.take(4) == listOf("wallet",wallet,"paperclip","payments") && JoinBlaketPayment.validId(parts[4]) -> {

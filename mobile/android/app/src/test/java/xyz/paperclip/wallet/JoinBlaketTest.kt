@@ -123,11 +123,12 @@ class JoinBlaketTest {
 		assertEquals("unknown",c.commitSend(review,draft,auth).state); assertEquals(1,commits)
 	}
 	@Test fun paymentPairingPreservesModeAndNeverRepeatsLostCommit() = runBlocking {
-		for (mode in 0..3) {
-			val coinjoin=mode==1; val bondTime:Long?=if(mode==3) 1800000000 else if(mode==2) 2100000000 else null
+		for (mode in 0..4) {
+			val coinjoin=mode==1; val bondTime:Long?=if(mode==3) 1800000000 else if(mode==2 || mode==4) 2100000000 else null
 			val pair = JoinBlaketPairing.parse(pairingText(mapOf("scope" to "jars_pay_v1")))
 			assertTrue(pair.canSend)
-			val draft = JoinBlaketSendDraft(0,"bcrt1qsyntheticrecipient",20000,1000,500,"a".repeat(64),coinjoin,bondTime,if(mode==3) "1".repeat(64)+":0" else null)
+			val points = if (mode == 4) listOf("1".repeat(64)+":0","2".repeat(64)+":1") else null
+			val draft = JoinBlaketSendDraft(0,"bcrt1qsyntheticrecipient",if(mode==4) 20200 else 20000,1000,500,"a".repeat(64),coinjoin,bondTime,if(mode==3) "1".repeat(64)+":0" else null,points)
 			val cases=org.json.JSONArray(checkNotNull(javaClass.getResourceAsStream("/jam-send-review.json")).bufferedReader().use { it.readText() })
 			val saved=(if (bondTime != null) (0 until cases.length()).map { cases.getJSONObject(it) }.first { it.getString("name") == if(mode==3) "reviewed bond withdrawal" else "reviewed bond funding" } else if (coinjoin) (0 until cases.length()).map { cases.getJSONObject(it) }.first { it.getString("name") == "reviewed CoinJoin" } else cases.getJSONObject(0)).getJSONObject("review").put("expires",java.time.Instant.now().epochSecond+200)
 			val operations=mutableListOf<String>(); var revoked=false; var fundingSupported=false
@@ -140,7 +141,13 @@ class JoinBlaketTest {
 				val result=when(op) {
 					"identity" -> JSONObject().put("wallet",pair.wallet).put("identity","xbt-regtest:"+"c".repeat(64))
 					"payment_capabilities" -> JSONObject().put("version",2).put("reviewed_direct_send",true).put("coinjoin_payments",true).put("bond_funding",fundingSupported).put("bond_withdrawal",fundingSupported)
-					"prepare_payment" -> { assertEquals(bondTime,(body.getJSONObject("send").opt("bond_locktime") as? Number)?.toLong()); assertEquals(coinjoin,body.getJSONObject("send").getBoolean("coinjoin"));saved }
+					"prepare_payment" -> {
+						if (mode == 4) {
+							val terms = body.getJSONObject("send"); val selected = terms.getJSONArray("funding_inputs")
+							assertEquals(points, (0 until selected.length()).map { selected.getString(it) })
+							assertFalse(terms.has("bond_outpoint")); assertEquals(20200,terms.getInt("amount_sat"))
+						}
+						assertEquals(bondTime,(body.getJSONObject("send").opt("bond_locktime") as? Number)?.toLong()); assertEquals(coinjoin,body.getJSONObject("send").getBoolean("coinjoin"));saved }
 					"payment_review" -> saved
 					"commit_payment" -> {
 						assertEquals("xbt-regtest:"+"c".repeat(64),body.getString("wallet_identity"))
@@ -166,6 +173,24 @@ class JoinBlaketTest {
 			assertTrue(runCatching { client.commitSend(review,draft,auth) }.isFailure)
 			assertEquals(1,operations.count { it == "commit_payment" })
 		}
+	}
+	@Test fun selectedBondInputsVerifyExactSetAndZeroChange() {
+		val points = listOf("1".repeat(64) + ":0","2".repeat(64) + ":1")
+		val draft = JoinBlaketSendDraft(2, "bcrt1qsyntheticrecipient", 20200, 1000, 500, bondLocktime = 2100000000, fundingInputs = points)
+		fun proof(points: List<String>) = JSONObject().put("change_sat",0)
+			.put("inputs",org.json.JSONArray(points.map { JSONObject().put("outpoint",it) }))
+		draft.checkFundingInputs(proof(points.reversed()),false)
+		draft.checkFundingInputs(JSONObject(),true)
+		for (paired in listOf(true,false)) {
+			for (q in listOf(proof(points.take(1)),proof(points.reversed()).put("change_sat",5),proof(listOf(points.first(),points.first())),JSONObject().put("change_sat", 0))) {
+				assertTrue(runCatching { draft.checkFundingInputs(q,paired) }.isFailure)
+			}
+		}
+		assertTrue(runCatching { draft.checkFundingInputs(JSONObject(),false) }.isFailure)
+		assertTrue(runCatching { draft.copy(fundingInputs=emptyList()) }.isFailure)
+		assertTrue(runCatching { draft.copy(fundingInputs=listOf(points[0],points[0])) }.isFailure)
+		assertTrue(runCatching { draft.copy(bondOutpoint=points[0]) }.isFailure)
+		assertTrue(runCatching { draft.copy(maxFeeSat=draft.amountSat) }.isFailure)
 	}
 	private fun pairingText(changes: Map<String, Any> = emptyMap()): String {
 		val value = JSONObject().put("kind", "paperclip-jars-v1").put("scope", "jars_manage_v1").put("endpoint", "https://host.example.invalid")
@@ -418,6 +443,15 @@ class JoinBlaketTest {
 		assertTrue(paths.isEmpty())
 		try { client.bondAddress("2099-12", JoinBlaketAuthorization("other.jmdat", "synthetic-token")); fail() } catch (_: IllegalArgumentException) {}
 		assertEquals(listOf("/api/v1/session"), paths)
+	}
+	@Test fun preFundedJarIsRecognizedIndependentlyOfIncompleteMakerTerms() {
+		val jars = listOf(JSONObject().put("confirmed_sat",50000), JSONObject().put("confirmed_sat",0).put("pending_sat",90000))
+		val idle = JSONObject().put("session",true).put("maker_running",false).put("rescanning",false).put("coinjoin_in_process",false)
+		for (minimum in listOf("", "20000", "100000")) {
+			val readiness = JoinBlaketMakerReadiness.evaluate(minimum, "100", jars, idle, false)
+			assertTrue(readiness.hasConfirmedFunds); assertFalse(readiness.funds); assertFalse(readiness.canStart)
+		}
+		assertFalse(JoinBlaketMakerReadiness.evaluate("100000","100",jars.drop(1),idle,false).hasConfirmedFunds)
 	}
 	@Test fun makerReadinessMatchesSharedCases() {
 		val text = checkNotNull(javaClass.getResourceAsStream("/maker-readiness.json")).bufferedReader().use { it.readText() }

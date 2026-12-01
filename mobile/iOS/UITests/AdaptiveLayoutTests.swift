@@ -254,7 +254,7 @@ final class AdaptiveLayoutTests: XCTestCase {
 		let percentage = app.buttons["Percentage"].firstMatch
 		XCTAssertTrue(percentage.isHittable); percentage.tap()
 		XCTAssertTrue(app.staticTexts["At 1,000,000 sats, your fee is 50 sats."].exists)
-		let checks = app.buttons["Setup checks · 4 of 5"].firstMatch
+		let checks = app.buttons["Setup checks · 5 of 6"].firstMatch
 		for _ in 0..<6 { if checks.isHittable { break }; app.scrollViews.firstMatch.swipeUp() }
 		XCTAssertTrue(checks.isHittable); checks.tap()
 		XCTAssertTrue(app.otherElements["Maker setup"].exists)
@@ -307,14 +307,26 @@ final class AdaptiveLayoutTests: XCTestCase {
 		app.buttons["Close"].tap()
 	}
 	func testBondFundingKeepsRegisteredAddressAndDateFixed() {
+		continueAfterFailure = false
 		let app = XCUIApplication()
 		app.launchArguments = ["-build61-preview", "-joinblaket-preview", "-jam-bond-funding-preview", "-appearance", "dark"]
 		app.launch()
 		XCTAssertTrue(app.navigationBars["Jars"].waitForExistence(timeout: 15))
-		openJarsTool(app, "bond", "Fidelity bond")
-		let fund = app.buttons["Fund from Apricot"]
+		openJarsTool(app, "settings", "Maker settings")
+		let setup = app.buttons["maker-open-bond"]
+		for _ in 0..<8 { if setup.isHittable { break }; app.scrollViews.firstMatch.swipeUp() }
+		setup.tap()
+		XCTAssertTrue(app.navigationBars["Fidelity bond"].waitForExistence(timeout: 8))
+		let coin = app.buttons["bond-input-" + String(repeating: "00", count: 32) + ":0"]
+		for _ in 0..<8 { if coin.isHittable { break }; app.scrollViews.firstMatch.swipeUp() }
+		let fund = app.buttons["Continue to bond funding"]
+		XCTAssertFalse(fund.isEnabled)
+		coin.tap()
 		for _ in 0..<8 { if fund.isHittable { break }; app.scrollViews.firstMatch.swipeUp() }
-		XCTAssertTrue(fund.isHittable); fund.tap()
+		XCTAssertTrue(fund.isEnabled); fund.tap()
+		XCTAssertTrue(app.staticTexts["Fund from Date"].waitForExistence(timeout: 5))
+		XCTAssertFalse(app.textFields["Amount (sats)"].exists)
+		XCTAssertTrue(app.staticTexts["Total before mining fee, 200,000 sats"].exists)
 		XCTAssertTrue(app.buttons["Review payment"].waitForExistence(timeout: 5))
 		XCTAssertTrue(app.staticTexts["bcrt1qsyntheticrecipient"].exists)
 		XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Unlocks 2099-12-01 at 00:00 UTC")).firstMatch.exists)
@@ -333,10 +345,10 @@ final class AdaptiveLayoutTests: XCTestCase {
 		app.launch()
 		XCTAssertTrue(app.navigationBars["Jars"].waitForExistence(timeout: 15))
 		openJarsTool(app, "bond", "Fidelity bond")
-		let review = app.buttons["Review bond address"].firstMatch
+		let review = app.buttons["Continue to bond funding"].firstMatch
 		for _ in 0..<8 { if review.isHittable { break }; app.scrollViews.firstMatch.swipeUp() }
 		XCTAssertTrue(review.exists)
-		XCTAssertTrue(app.staticTexts["Unlocks on the first day at 00:00 UTC. Creating the address sends no funds."].exists)
+		XCTAssertTrue(app.staticTexts["Unlocks on the first day at 00:00 UTC. Review the amount and mining fee before sending."].exists)
 		XCTAssertFalse(review.isEnabled, "The fixture must not contact a live Jam service")
 		capture(app, "Bond setup compact")
 		XCUIDevice.shared.orientation = .landscapeLeft

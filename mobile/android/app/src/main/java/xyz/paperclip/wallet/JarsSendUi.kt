@@ -1,6 +1,10 @@
 package xyz.paperclip.wallet
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -16,7 +20,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable internal fun JarsSendPage(client: JoinBlaketClient, auth: JoinBlaketAuthorization, jar: Int, name: String,
-	close: () -> Unit, activity: () -> Unit, bond: Pair<String, String>? = null, withdrawal: JoinBlaketBondCoin? = null) {
+	close: () -> Unit, activity: () -> Unit, bond: Pair<String, String>? = null, withdrawal: JoinBlaketBondCoin? = null,
+	fundingCoins: List<JarFundingCoin> = emptyList()) {
+	val available = fundingCoins.filter { it.jar == jar }
+	var selectedPoints by remember(jar, auth, bond, available) { mutableStateOf(emptySet<String>()) }
+	val selectedCoins = available.filter { it.outpoint in selectedPoints }
 	var destination by remember { mutableStateOf("") }; var amount by remember { mutableStateOf("") }
 	var rate by remember { mutableStateOf("1") }; var feeLimit by remember { mutableStateOf("1000") }
 	var coinjoin by remember { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
@@ -91,20 +99,34 @@ import kotlinx.coroutines.launch
 							Text(if(withdrawal != null) "Withdraw fidelity bond" else "${if(bond == null) "Send" else "Fund"} from $name", style = MaterialTheme.typography.titleLarge)
 							if (bond != null) {
 								Text("Unlocks ${bond.second}-01 at 00:00 UTC. Back up your Jam wallet first; these coins will be locked.")
+								Text("Select the coins to lock. The bond amount is fixed at their total less the mining fee.")
+								LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
+									items(available, key = { it.outpoint }) { coin ->
+										val checked = coin.outpoint in selectedPoints
+										Row(modifier = Modifier.fillMaxWidth().testTag("bond-coin-${coin.outpoint}").toggleable(
+											value = checked, role = Role.Checkbox, enabled = !busy && (checked || selectedPoints.size < 200),
+											onValueChange = { selectedPoints = if (it) selectedPoints + coin.outpoint else selectedPoints - coin.outpoint },
+										).padding(vertical = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+											Checkbox(checked = checked, onCheckedChange = null)
+											Column(Modifier.padding(start = 8.dp)) { Text(sats(coin.value)); Text(coin.outpoint, style = MaterialTheme.typography.bodySmall) }
+										}
+									}
+								}
+								ReviewDetailRow("Selected total", sats(selectedCoins.sumOf { it.value }))
 								Text(bond.first,style=MaterialTheme.typography.bodySmall)
 							} else OutlinedTextField(destination, { destination = it }, label = { Text("XBT address") }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
 							if (withdrawal != null) {
                                 ReviewDetailRow("Bond value", sats(withdrawal.valueSat))
                                 ReviewDetailRow("Unlock date", withdrawal.unlockDescription)
                                 Text("Withdraws the entire bond, less the mining fee. Your node checks maturity again before sending.",style=MaterialTheme.typography.bodySmall)
-                            } else OutlinedTextField(amount, { amount = it }, label = { Text("Amount (sats)") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = !busy)
+                            } else if (bond == null) OutlinedTextField(amount, { amount = it }, label = { Text("Amount (sats)") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = !busy)
 							if (bond == null && withdrawal == null) { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("CoinJoin"); Switch(coinjoin, { coinjoin = it }, enabled = !busy, modifier = Modifier.testTag("jars-send-coinjoin")) }
 							Text(if (coinjoin) "Pay with other participants. Review maker and mining fees before sending. If CoinJoin is unavailable, no direct payment is made." else "Direct payment. This transaction will not use CoinJoin.", style = MaterialTheme.typography.bodySmall) }
 							OutlinedTextField(rate, { rate = it }, label = { Text("Mining rate (sat/vB)") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = !busy)
 							OutlinedTextField(feeLimit, { feeLimit = it }, label = { Text("Maximum total fees (sats)") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = !busy)
-							WalletPrimaryButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { run {
+							WalletPrimaryButton(enabled = !busy && (bond == null || selectedCoins.isNotEmpty()), modifier = Modifier.fillMaxWidth(), onClick = { run {
 								val feeRate = rate.toLong(); require(feeRate in 1..10000)
-								val value = JoinBlaketSendDraft(jar,bond?.first ?: destination.trim(),withdrawal?.valueSat ?: amount.toLong(),feeRate*1000,feeLimit.toLong(), coinjoin = coinjoin, bondLocktime = withdrawal?.locktime ?: bond?.let { JoinBlaketBond.locktime(it.second) }, bondOutpoint = withdrawal?.outpoint)
+								val value = JoinBlaketSendDraft(jar,bond?.first ?: destination.trim(),withdrawal?.valueSat ?: if (bond != null) selectedCoins.sumOf { it.value } else amount.toLong(),feeRate*1000,feeLimit.toLong(), coinjoin = coinjoin, bondLocktime = withdrawal?.locktime ?: bond?.let { JoinBlaketBond.locktime(it.second) }, bondOutpoint = withdrawal?.outpoint, fundingInputs = bond?.let { selectedCoins.map { coin -> coin.outpoint } })
 								submitting = false; draft = value; attempted = true; review = client.prepareSend(value,auth)
 							} }) { Text("Review payment") }
 						}

@@ -163,8 +163,9 @@ final class JoinBlaketTests: XCTestCase {
         XCTAssertEqual(JamStub.requests.filter { $0.url!.path.hasSuffix("/commit") }.count, 1)
     }
     func testPaymentPairingPreservesModeAndNeverRepeatsLostCommit() async throws {
-        for mode in 0...3 {
-            let coinjoin = mode == 1, bond = mode == 2, withdrawal = mode == 3
+        for mode in 0...4 {
+            let coinjoin = mode == 1, bond = mode == 2 || mode == 4, withdrawal = mode == 3
+            let selected = mode == 4 ? [String(repeating: "0", count: 64) + ":0", String(repeating: "1", count: 64) + ":1"] : nil
             let bondTime: Int64? = withdrawal ? 1800000000 : bond ? 2100000000 : nil
             JamStub.requests = []; JamStub.bodies = []
             let pair = try JoinBlaketPairing(text: pairingText(["scope":"jars_pay_v1"]))
@@ -172,10 +173,16 @@ final class JoinBlaketTests: XCTestCase {
             let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [JamStub.self]
             let client = try JoinBlaketClient(connection: pair.connection, configuration: configuration, pairing: pair)
             let auth = try pair.authorization()
-            let draft = try JoinBlaketSendDraft(jar: 0, destination: "bcrt1qsyntheticrecipient", amountSat: 20000, feeRateMillisatVb: 1000, maxFeeSat: 500, coinjoin: coinjoin, bondLocktime: bondTime, bondOutpoint: withdrawal ? String(repeating: "1", count: 64) + ":0" : nil, id: String(repeating: "a", count: 64))
+            let draft = try JoinBlaketSendDraft(jar: 0, destination: "bcrt1qsyntheticrecipient", amountSat: 20000, feeRateMillisatVb: 1000, maxFeeSat: 500, coinjoin: coinjoin, bondLocktime: bondTime, bondOutpoint: withdrawal ? String(repeating: "1", count: 64) + ":0" : nil, fundingInputs: selected, id: String(repeating: "a", count: 64))
             let file = Bundle.module.url(forResource: "jam-send-review", withExtension: "json", subdirectory: "Fixtures")!
             let cases = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [[String: Any]]
             var saved = (withdrawal ? cases.first { $0["name"] as? String == "reviewed bond withdrawal" }! : bond ? cases.first { $0["name"] as? String == "reviewed bond funding" }! : coinjoin ? cases.first { $0["name"] as? String == "reviewed CoinJoin" }! : cases[0])["review"] as! [String: Any]
+            if selected != nil {
+                var quote = saved["quote"] as! [String: Any]
+                quote["total_sat"] = 20000
+                quote["amount_sat"] = 20000 - (quote["fee_sat"] as! Int)
+                saved["quote"] = quote
+            }
             saved["expires"] = Int64(Date().timeIntervalSince1970) + 200
             var operations: [String] = [], revoked = false, fundingSupported = false
             JamStub.route = { request in
@@ -192,6 +199,7 @@ final class JoinBlaketTests: XCTestCase {
                     XCTAssertEqual(terms["amount_sat"] as? Int,20000)
                     XCTAssertEqual(terms["bond_locktime"] as? Int64,bondTime)
                     XCTAssertEqual(terms["bond_outpoint"] as? String,draft.bondOutpoint)
+                    XCTAssertEqual(terms["funding_inputs"] as? [String],selected)
                 } else if op == "commit_payment" {
                     XCTAssertEqual(body["wallet_identity"] as? String,"xbt-regtest:" + String(repeating: "c", count: 64))
                     XCTAssertEqual(body["approval"] as? String,saved["approval"] as? String)
@@ -309,6 +317,96 @@ final class JoinBlaketTests: XCTestCase {
         let draft = try JoinBlaketSendDraft(jar: 0, destination: "bcrt1qsyntheticrecipient", amountSat: 20000, feeRateMillisatVb: 1000, maxFeeSat: 500)
         do { _ = try await c.prepareSend(draft, authorization: pair.authorization()); XCTFail("Management grant cannot prepare a send") } catch {}
         XCTAssertTrue(JamStub.requests.isEmpty)
+    }
+    func testPreviouslyFundedPairingLoadsEligibleOutputsWithBothScopes() async throws {
+        let ordinary = String(repeating: "a", count: 64) + ":0"
+        let coins: [[String: Any]] = [
+            ["utxo":ordinary, "value":40000, "mixdepth":3, "confirmations":8, "frozen":false, "locktime":NSNull()],
+            ["utxo":String(repeating:"b",count:64)+":0", "value":30000, "mixdepth":3, "confirmations":0, "frozen":false],
+            ["utxo":String(repeating:"c",count:64)+":0", "value":30000, "mixdepth":3, "confirmations":3, "frozen":true],
+            ["utxo":String(repeating:"d",count:64)+":0", "value":30000, "mixdepth":0, "confirmations":3, "frozen":false, "locktime":"2099-12-01 00:00:00"]
+        ]
+        let response = String(decoding: try JSONSerialization.data(withJSONObject:["utxos":coins]), as: UTF8.self)
+        for scope in ["jars_manage_v1","jars_pay_v1"] {
+            let pair = try JoinBlaketPairing(text: pairingText(["scope":scope]))
+            let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [JamStub.self]
+            let client = try JoinBlaketClient(connection: pair.connection, configuration: configuration, pairing: pair)
+            var operations: [String] = []
+            JamStub.route = { _ in
+                let body = try! JSONSerialization.jsonObject(with: JamStub.bodies.last!) as! [String: Any]
+                let op = body["operation"] as! String
+                operations.append(op)
+                return op == "coins" ? (200,response) : (200,#"{"session":true,"wallet_name":"fixture.jmdat","maker_running":false,"coinjoin_in_process":false,"rescanning":false}"#)
+            }
+            struct Inventory: Decodable { let utxos: [JoinBlaketJarCoin] }
+            let snapshot = try await client.coins(pair.authorization())
+            let eligible = try JSONDecoder().decode(Inventory.self, from:snapshot).utxos.filter(\.canFundBond)
+            XCTAssertEqual(eligible.map(\.utxo), [ordinary])
+            XCTAssertEqual(eligible.first?.mixdepth,3)
+            XCTAssertEqual(operations, ["status","coins"])
+            XCTAssertEqual(pair.canSend, scope == "jars_pay_v1")
+            if !pair.canSend {
+                let draft = try JoinBlaketSendDraft(jar:3, destination:"bcrt1qsyntheticrecipient", amountSat:40000,
+                    feeRateMillisatVb:1000, maxFeeSat:500, bondLocktime:2100000000, fundingInputs:[ordinary])
+                do { _ = try await client.prepareSend(draft, authorization:pair.authorization()); XCTFail("Management grant prepared a bond") } catch {}
+                XCTAssertEqual(operations, ["status","coins"])
+            }
+        }
+        let jar = try JSONDecoder().decode(JoinBlaketJar.self, from: Data(#"{"id":3,"name":"Date","total_sat":100000,"confirmed_sat":40000,"pending_sat":30000,"frozen_sat":30000,"bond_sat":0}"#.utf8))
+        for min in ["", "27301", "100000"] {
+            let flags = JoinBlaketMakerReadiness(minimum:min, fee:"100", jars:[jar], session:nil, needsRefresh:false)
+            XCTAssertTrue(flags.hasConfirmedFunds)
+            XCTAssertEqual(flags.funds, min == "27301")
+            XCTAssertFalse(flags.canStart)
+        }
+    }
+    func testPairedBondRegistrationBindsWalletAndUnlockMonth() async throws {
+        let pair = try JoinBlaketPairing(text: pairingText(["scope":"jars_pay_v1"]))
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [JamStub.self]
+        let client = try JoinBlaketClient(connection: pair.connection, configuration: configuration, pairing: pair)
+        var month = "2099-12", wallet = pair.wallet
+        JamStub.route = { _ in
+            let body = try! JSONSerialization.jsonObject(with: JamStub.bodies.last!) as! [String:Any]
+            if body["operation"] as? String == "status" {
+                return (200,#"{"session":true,"wallet_name":"fixture.jmdat","maker_running":false,"coinjoin_in_process":false,"rescanning":false}"#)
+            }
+            XCTAssertEqual(body["operation"] as? String,"bond_address")
+            XCTAssertEqual(body["lock_month"] as? String,"2099-12")
+            let result = ["address":"bcrt1qsyntheticrecipient","wallet":wallet,"lock_month":month]
+            return (200,String(decoding:try! JSONSerialization.data(withJSONObject:result),as:UTF8.self))
+        }
+        let address = try await client.bondAddress(month:month, authorization:pair.authorization())
+        XCTAssertEqual(address,"bcrt1qsyntheticrecipient")
+        month = "2099-11"
+        do { _ = try await client.bondAddress(month:"2099-12", authorization:pair.authorization()); XCTFail("Accepted a different unlock month") } catch {}
+        month = "2099-12"; wallet = "other.jmdat"
+        do { _ = try await client.bondAddress(month:month, authorization:pair.authorization()); XCTFail("Accepted another wallet") } catch {}
+    }
+    func testBondFundingSweepBindsOnlyReviewedInputsAndRejectsChange() throws {
+        let points = [String(repeating:"a",count:64)+":0",String(repeating:"b",count:64)+":1"]
+        func draft(_ inputs: [String]) throws -> JoinBlaketSendDraft {
+            try JoinBlaketSendDraft(jar:3, destination:"bcrt1qsyntheticrecipient", amountSat:20000, feeRateMillisatVb:1000, maxFeeSat:500, bondLocktime:2100000000, fundingInputs:inputs, id:String(repeating:"a",count:64))
+        }
+        XCTAssertThrowsError(try draft([])); XCTAssertThrowsError(try draft([points[0],points[0]]))
+        XCTAssertThrowsError(try draft(["invalid"])); let send = try draft(points)
+        let body = try JSONSerialization.jsonObject(with:send.body()) as! [String:Any]
+        XCTAssertEqual(body["input_utxos"] as? [String],points); XCTAssertEqual(body["send_max"] as? Bool,true)
+        XCTAssertEqual(body["amount_sat"] as? UInt64,0); XCTAssertEqual(body["max_total_sat"] as? UInt64,20000)
+        let file = Bundle.module.url(forResource:"jam-send-review", withExtension:"json", subdirectory:"Fixtures")!
+        let cases = try JSONSerialization.jsonObject(with: Data(contentsOf:file)) as! [[String:Any]]
+        let saved = cases.first { $0["name"] as? String == "reviewed bond funding" }!["review"] as! [String:Any]
+        func verify(_ used: [String]?, _ change: Int?, _ amount: Int = 20000, paired: Bool = false) throws {
+            var review = saved, quote = saved["quote"] as! [String:Any]
+            quote["inputs"] = used?.map { ["outpoint":$0] }; quote["change_sat"] = change
+            quote["jar"] = 3; quote["total_sat"] = amount; quote["amount_sat"] = amount - (quote["fee_sat"] as! Int)
+            review["quote"] = quote
+            let parsed = try JoinBlaketSendReview(data:JSONSerialization.data(withJSONObject:review))
+            try parsed.validate(draft:send, wallet:"fixture.jmdat", identity:"xbt-regtest:" + String(repeating:"c",count:64), paired:paired, now:2000000000)
+        }
+        XCTAssertNoThrow(try verify(points.reversed(),0))
+        XCTAssertThrowsError(try verify([points[0],points[0]],0)); XCTAssertThrowsError(try verify(points,1))
+        XCTAssertThrowsError(try verify(nil,nil)); XCTAssertNoThrow(try verify(nil,nil,paired:true))
+        XCTAssertThrowsError(try verify(nil,nil,21000,paired:true))
     }
     func testRecoveryMatchesSharedCases() throws {
         let url = Bundle.module.url(forResource: "jam-recovery", withExtension: "json", subdirectory: "Fixtures")!

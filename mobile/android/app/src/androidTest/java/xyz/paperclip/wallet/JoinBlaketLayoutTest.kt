@@ -84,10 +84,17 @@ class JoinBlaketLayoutTest {
 				path.endsWith("/capabilities") -> JSONObject().put("version",2).put("reviewed_direct_send",true).put("coinjoin_payments",true).put("bond_funding",true).put("bond_withdrawal",true)
 				path.endsWith("/payments") -> {
 					val buffer = okio.Buffer(); chain.request().body!!.writeTo(buffer); val request = JSONObject(buffer.readUtf8())
-					check(request.getString("purpose") == (if(withdrawal) "withdraw_bond" else if(bond) "fund_bond" else "send") && request.getLong("amount_sat") == (if(withdrawal) 0L else 20000L) && request.getBoolean("coinjoin") == (!bond && !withdrawal) && request.getBoolean("rbf") == (bond || withdrawal))
+					check(request.getString("purpose") == (if(withdrawal) "withdraw_bond" else if(bond) "fund_bond" else "send") && request.getLong("amount_sat") == (if(withdrawal || bond) 0L else 20000L) && request.getBoolean("coinjoin") == (!bond && !withdrawal) && request.getBoolean("rbf") == (bond || withdrawal))
 					saved = JSONObject().put("id",request.getString("id")).put("state","prepared").put("expires",java.time.Instant.now().epochSecond+200).put("approval","b".repeat(64))
 						.put("quote",JSONObject().put("wallet","fixture.jmdat").put("wallet_identity","xbt-regtest:"+"c".repeat(64)).put("network","xbt-regtest").put("rbf",bond || withdrawal).put("coinjoin",!bond && !withdrawal).put("maker_fee_sat",100).put("mining_fee_sat",100).put("network_fee_sat",100).put("maker_count",2).put("broadcast_policy","self")
-							.put("jar",0).put("purpose",if(withdrawal) "withdraw_bond" else if(bond) "fund_bond" else "send").apply { if(bond || withdrawal) put("bond_locktime",request.getLong("bond_locktime"));if(withdrawal) put("bond_outpoint","1".repeat(64)+":0") }.put("destination",request.getString("destination")).put("txid","d".repeat(64)).put("amount_sat",if(withdrawal) 19800 else 20000).put("fee_sat",200).put("total_sat",if(withdrawal) 20000 else 20200))
+							.put("jar",0).put("purpose",if(withdrawal) "withdraw_bond" else if(bond) "fund_bond" else "send").apply { if(bond || withdrawal) put("bond_locktime",request.getLong("bond_locktime"))
+								if(bond) {
+									val points=request.getJSONArray("input_utxos")
+									assertEquals(listOf("2".repeat(64)+":0"), (0 until points.length()).map { points.getString(it) })
+									assertTrue(request.getBoolean("send_max")); assertEquals(20200,request.getInt("max_total_sat"))
+									put("change_sat",0); put("inputs",org.json.JSONArray().put(JSONObject().put("outpoint",points.getString(0))))
+								}
+								if(withdrawal) put("bond_outpoint","1".repeat(64)+":0") }.put("destination",request.getString("destination")).put("txid","d".repeat(64)).put("amount_sat",if(withdrawal) 19800 else 20000).put("fee_sat",200).put("total_sat",if(withdrawal) 20000 else 20200))
 					saved
 				}
 				path.endsWith("/commit") -> throw java.net.SocketTimeoutException("Synthetic lost commit")
@@ -100,14 +107,18 @@ class JoinBlaketLayoutTest {
 		compose.setContent { MaterialTheme(colorScheme = paperclipColors(true)) {
 			androidx.compose.material3.ModalBottomSheet(onDismissRequest={}, containerColor=MaterialTheme.colorScheme.background,
 				sheetState=androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-				JarsSendPage(client,JoinBlaketAuthorization("fixture.jmdat","synthetic-token"),0,"Apricot",close={},activity={activity=true},bond=if(bond) Pair("bcrt1qsyntheticrecipient","2099-12") else null,withdrawal=if(withdrawal) JoinBlaketBondCoin("1".repeat(64)+":0",20000,1800000000,6,false,true) else null)
+				JarsSendPage(client,JoinBlaketAuthorization("fixture.jmdat","synthetic-token"),0,"Apricot",close={},activity={activity=true},bond=if(bond) Pair("bcrt1qsyntheticrecipient","2099-12") else null,fundingCoins=listOf(JarFundingCoin("2".repeat(64)+":0",0,20200)),withdrawal=if(withdrawal) JoinBlaketBondCoin("1".repeat(64)+":0",20000,1800000000,6,false,true) else null)
 			}
 		} }
 		if(bond || withdrawal) compose.onNodeWithTag("jars-send-coinjoin").assertDoesNotExist() else compose.onNodeWithTag("jars-send-coinjoin").performScrollTo().performClick()
+		if (bond) {
+			compose.onNodeWithText("Review payment").performScrollTo().assertIsNotEnabled()
+			compose.onNodeWithTag("bond-coin-" + "2".repeat(64) + ":0").performScrollTo().performClick()
+		}
 		compose.onNodeWithText("Review payment").performScrollTo().assertIsEnabled()
 		assertTrue(paths.isEmpty())
 		if(bond) compose.onNodeWithText("XBT address").assertDoesNotExist() else compose.onNodeWithText("XBT address").performScrollTo().performTextInput("bcrt1qsyntheticrecipient")
-		if(withdrawal) compose.onNodeWithText("Amount (sats)").assertDoesNotExist() else compose.onNodeWithText("Amount (sats)").performScrollTo().performTextInput("20000")
+		if(withdrawal || bond) compose.onNodeWithText("Amount (sats)").assertDoesNotExist() else compose.onNodeWithText("Amount (sats)").performScrollTo().performTextInput("20000")
 		compose.onNodeWithText("Review payment").performScrollTo().performClick()
 		try {
 			compose.waitUntil(10000) { compose.onAllNodes(hasText(if(withdrawal) "Withdraw bond" else if(bond) "Fund bond" else "Send payment") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
@@ -268,30 +279,50 @@ class JoinBlaketLayoutTest {
 		capture("android-jars-light")
 	}
 
-	@Test fun bondFundingEntryKeepsRegisteredAddressAndDateFixed() {
-		var calls = 0
-		val http = okhttp3.OkHttpClient.Builder().addInterceptor { calls++; error("No funding requested") }.build()
+	@Test fun preFundedPairedJarBelowMakerMinimumCanFundBond() {
+		val wallet = "fixture.jmdat"
+		val code = JSONObject().put("kind","paperclip-jars-v1").put("scope","jars_pay_v1").put("endpoint","https://host.example.invalid")
+			.put("wallet",wallet).put("token","pj1_" + "a".repeat(64)).put("expires",4_000_000_000L).put("certificate_sha256","")
+		val pair = JoinBlaketPairing.parse("paperclip-jars:" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(code.toString().toByteArray()))
+		val operations = mutableListOf<String>()
+		fun coin(n: Int, jar: Int, confirmations: Int, frozen: Boolean = false, lock: String? = null) =
+			JSONObject().put("utxo","1".repeat(64)+":$n").put("value",45000).put("mixdepth",jar)
+				.put("confirmations",confirmations).put("frozen",frozen).put("locktime",lock)
+		val session = JSONObject().put("session",true).put("wallet_name",wallet).put("maker_running",false).put("coinjoin_in_process",false).put("rescanning",false)
+		val coins = org.json.JSONArray(listOf(coin(0,2,6),coin(1,0,0),coin(2,0,3,true),coin(3,0,2,lock="2099-12-01")))
+		val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+			val request = chain.request(); assertEquals("/api/v1/paired-jars/request",request.url.encodedPath)
+			val body = okio.Buffer(); request.body!!.writeTo(body)
+			val action = JSONObject(body.readUtf8()); assertEquals(wallet, action.getString("wallet"))
+			val op = action.getString("operation"); operations.add(op)
+			val result = when(op) { "status" -> session; "coins" -> JSONObject().put("utxos",coins); else -> error("Unexpected $op") }
+			okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("fixture").body(okhttp3.ResponseBody.create(null,result.toString())).build()
+		}.build()
+		val c = JoinBlaketClient(pair.connection,http,pair); val auth = pair.authorization()
+		val snapshot = kotlinx.coroutines.runBlocking { c.snapshot(auth, WalletEngine.shared(InstrumentationRegistry.getInstrumentation().targetContext)) }
 		val state = JoinBlaketUiState().apply {
-			wallet.value="fixture.jmdat"; client.value=JoinBlaketClient(JoinBlaketConnection("https://jam.example.invalid"),http)
-			authorization.value=JoinBlaketAuthorization("fixture.jmdat","synthetic-token")
-			session.value=JSONObject().put("session",true).put("maker_running",false).put("coinjoin_in_process",false).put("rescanning",false)
-			jars.value=listOf("Apricot","Blueberry","Cherry","Date","Elderberry").mapIndexed { id,name ->
-				JSONObject().put("id",id).put("name",name).put("total_sat",200000).put("confirmed_sat",200000).put("pending_sat",0).put("frozen_sat",0).put("bond_sat",0)
-			}
-			bondMonth.value="2099-12";bondAddress.value="bcrt1qsyntheticrecipient"
+			this.wallet.value=wallet; client.value=c; authorization.value=auth; paired.value=true
+			this.session.value=snapshot.session; jars.value=snapshot.jars; fundingCoins.value=snapshot.fundingCoins
+			bondMonth.value="2099-12"; bondAddress.value="bcrt1qsyntheticrecipient"
 		}
 		compose.setContent { MaterialTheme(colorScheme=paperclipColors(true)) { Surface {
 			Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { JoinBlaketPage(state) }
 		} } }
-		compose.onNodeWithText("Fidelity bond").performScrollTo().performClick()
-		compose.onNodeWithText("Fund from Apricot").performScrollTo().performClick()
-		compose.onNodeWithText("Review payment").performScrollTo().assertIsDisplayed()
-		compose.onNodeWithText("XBT address").assertDoesNotExist()
+		compose.onNodeWithText("Maker settings").performScrollTo().performClick()
+		compose.onNodeWithText("Setup checks ·",substring=true).performScrollTo().performClick()
+		compose.onNodeWithText("Ready: Jar has confirmed funds").performScrollTo().assertIsDisplayed()
+		compose.onNodeWithText("Needed: Choose a maker minimum covered by one jar").assertExists()
+		compose.onNodeWithText("Review maker setup").performScrollTo().assertIsNotEnabled()
+		compose.onNodeWithText("Set up a fidelity bond").performScrollTo().performClick()
+		compose.onNodeWithText("Fund from Cherry").performScrollTo().performClick()
+		compose.onNodeWithText("Review payment").performScrollTo().assertIsNotEnabled()
+		compose.onNodeWithTag("bond-coin-"+"1".repeat(64)+":0").performScrollTo().performClick()
+		compose.onNodeWithText("Review payment").performScrollTo().assertIsEnabled()
+		compose.onNodeWithText("Amount (sats)").assertDoesNotExist()
 		compose.onNodeWithTag("jars-send-coinjoin").assertDoesNotExist()
 		compose.onNodeWithText("bcrt1qsyntheticrecipient").assertExists()
-		capture("android-bond-funding-entry")
-		compose.onNodeWithText("Close").performClick()
-		compose.runOnIdle { assertEquals(0,calls) }
+		compose.runOnIdle { assertEquals(listOf("status","coins"),operations); assertEquals(1,snapshot.fundingCoins.size) }
+
 	}
 	@Test fun bondReviewNamesWalletAndDateWithoutFunding() {
 		val state = JoinBlaketUiState().apply {

@@ -1,11 +1,18 @@
 import SwiftUI
 import PaperclipMobile
 
+private struct JarBondFunding {
+    let address: String
+    let month: String
+    let coins: [JoinBlaketJarCoin]
+    var total: UInt64 { coins.reduce(0) { $0 + $1.value } }
+}
+
 private struct JarsSendView: View {
     let jar: JoinBlaketJar
     let wallet: String
     let previewOnly: Bool
-    var bond: (address: String, month: String)? = nil
+    var bond: JarBondFunding? = nil
     var withdrawal: JoinBlaketBondCoin? = nil
     let prepare: (JoinBlaketSendDraft) async throws -> JoinBlaketSendReview
     let commit: (JoinBlaketSendReview, JoinBlaketSendDraft) async throws -> JoinBlaketPayment
@@ -73,13 +80,16 @@ private struct JarsSendView: View {
                         WalletSection(withdrawal != nil ? "Withdraw fidelity bond" : "\(bond == nil ? "Send" : "Fund") from \(jar.name)") {
                             if let bond {
                                 Text("Unlocks \(bond.month)-01 at 00:00 UTC. Back up your Jam wallet first; these coins will be locked.").font(.subheadline)
+                                LabeledContent("Selected coins", value: "\(bond.coins.count)")
+                                LabeledContent("Total before mining fee", value: "\(bond.total.formatted()) sats")
+                                Text("The mining fee comes out of this total. The review shows the exact amount to lock.").font(.caption)
                                 Text(bond.address).font(.footnote.monospaced())
                             } else { TextField("XBT address", text: $destination).textInputAutocapitalization(.never).autocorrectionDisabled() }
                             if let withdrawal {
                                 LabeledContent("Bond value", value: "\(withdrawal.value_sat.formatted()) sats").accessibilityIdentifier("jars-withdraw-value")
                                 LabeledContent("Unlock date", value: withdrawal.unlockDescription)
                                 Text("Withdraws the entire bond, less the mining fee. Your node checks maturity again before sending.").font(.caption)
-                            } else { TextField("Amount (sats)", text: $amount).keyboardType(.numberPad) }
+                            } else if bond == nil { TextField("Amount (sats)", text: $amount).keyboardType(.numberPad) }
                             if bond == nil && withdrawal == nil { Toggle("CoinJoin", isOn: $coinjoin).accessibilityIdentifier("jars-send-coinjoin")
                             Text(coinjoin ? "Pay with other participants. Review maker and mining fees before sending. If CoinJoin is unavailable, no direct payment is made." : "Direct payment. This transaction will not use CoinJoin.")
                                 .font(.caption).foregroundStyle(PaperclipTheme.muted) }
@@ -87,8 +97,8 @@ private struct JarsSendView: View {
                             LabeledContent("Maximum total fees (sats)") { TextField("1000", text: $feeLimit).keyboardType(.numberPad).multilineTextAlignment(.trailing) }
                             Button("Review payment") {
                                 run {
-                                    guard let sats = withdrawal?.value_sat ?? UInt64(amount), let rate = UInt64(rate), rate <= 10000, let maxFee = UInt64(feeLimit) else { throw JoinBlaketError.invalidResponse }
-                                    let value = try JoinBlaketSendDraft(jar: jar.id, destination: bond?.address ?? destination.trimmingCharacters(in: .whitespacesAndNewlines), amountSat: sats, feeRateMillisatVb: rate * 1000, maxFeeSat: maxFee, coinjoin: coinjoin, bondLocktime: try withdrawal?.locktime ?? bond.map { try JoinBlaketBond.locktime(month: $0.month) }, bondOutpoint: withdrawal?.outpoint)
+                                    guard let sats = withdrawal?.value_sat ?? bond?.total ?? UInt64(amount), let rate = UInt64(rate), rate <= 10000, let maxFee = UInt64(feeLimit) else { throw JoinBlaketError.invalidResponse }
+                                    let value = try JoinBlaketSendDraft(jar: jar.id, destination: bond?.address ?? destination.trimmingCharacters(in: .whitespacesAndNewlines), amountSat: sats, feeRateMillisatVb: rate * 1000, maxFeeSat: maxFee, coinjoin: coinjoin, bondLocktime: try withdrawal?.locktime ?? bond.map { try JoinBlaketBond.locktime(month: $0.month) }, bondOutpoint: withdrawal?.outpoint, fundingInputs: bond?.coins.map(\.utxo))
                                     submitting = false; draft = value; attempted = true
                                     review = try await prepare(value)
                                 }
@@ -122,9 +132,8 @@ private struct JarsSendView: View {
     @Published var busy = false
     @Published var message: String?
     @Published var address: String?
-    @Published var bondAddress: String?
+    @Published var coins: [JoinBlaketJarCoin] = []
     @Published var bondInventory: JoinBlaketBondInventory?
-    @Published var bondMonth = ""
     @Published var previewOnly = false
     @Published var needsRefresh = false
     private var client: JoinBlaketClient?
@@ -147,18 +156,16 @@ private struct JarsSendView: View {
         let candidate = try JoinBlaketClient(connection: resolved, pairing: pairing)
         let auth = try pairing.authorization()
         let current = try await candidate.status(auth)
-        let normalized = try await NativeWallet.shared.joinBlaketJars(candidate.coins(auth))
-        struct Response: Decodable { let jars: [JoinBlaketJar] }
-        let rows = try JSONDecoder().decode(Response.self, from: JSONSerialization.data(withJSONObject: normalized)).jars
+        let snapshot = try await Self.inventory(candidate.coins(auth))
         if save { try WalletKeychain.save(Data(text.utf8), account: "jars-pairing-v1") }
         client = candidate; authorization = auth; selectedWallet = pairing.wallet
-        session = current; jars = rows; paired = true; canSend = pairing.canSend; needsRefresh = false
-        address = nil; bondInventory = nil; bondAddress = nil; bondMonth = ""
+        session = current; jars = snapshot.jars; coins = snapshot.coins; paired = true; canSend = pairing.canSend; needsRefresh = false
+        address = nil; bondInventory = nil
     }
     func forgetPairing() throws {
         try WalletKeychain.delete("jars-pairing-v1")
-        client = nil; authorization = nil; session = nil; jars = []; paired = false; canSend = true
-        selectedWallet = ""; wallets = []; address = nil; bondInventory = nil; bondAddress = nil; bondMonth = ""
+        client = nil; authorization = nil; session = nil; jars = []; coins = []; paired = false; canSend = true
+        selectedWallet = ""; wallets = []; address = nil; bondInventory = nil
     }
     func perform(_ action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }; busy = true; message = nil
@@ -166,7 +173,7 @@ private struct JarsSendView: View {
     }
     func connect() async throws {
         paired = false; canSend = true
-        session = nil; authorization = nil; jars = []; address = nil; wallets = []; bondInventory = nil; bondAddress = nil; bondMonth = ""
+        session = nil; authorization = nil; jars = []; coins = []; address = nil; wallets = []; bondInventory = nil
         var resolved = connection
         if resolved.useTor { resolved.torProxy = try await EmbeddedTor.shared.proxy(for: resolved.torProxy) }
         let candidate = try JoinBlaketClient(connection: resolved)
@@ -182,12 +189,19 @@ private struct JarsSendView: View {
     func refresh() async throws {
         guard let client, let authorization else { return }
         needsRefresh = true
+        let revision = authorizationRevision
         let current = try await client.status(authorization)
-        let normalized = try await NativeWallet.shared.joinBlaketJars(client.coins(authorization))
-        struct Response: Decodable { let jars: [JoinBlaketJar] }
-        let data = try JSONSerialization.data(withJSONObject: normalized)
-        jars = try JSONDecoder().decode(Response.self, from: data).jars
-        session = current; needsRefresh = false
+        let snapshot = try await Self.inventory(client.coins(authorization))
+        guard revision == authorizationRevision else { throw JoinBlaketError.sessionExpired }
+        jars = snapshot.jars; coins = snapshot.coins; session = current; needsRefresh = false
+    }
+    private static func inventory(_ response: Data) async throws -> (jars: [JoinBlaketJar], coins: [JoinBlaketJarCoin]) {
+        struct Raw: Decodable { let utxos: [JoinBlaketJarCoin] }
+        struct Normalized: Decodable { let jars: [JoinBlaketJar] }
+        let normalized = try await NativeWallet.shared.joinBlaketJars(response)
+        let decoder = JSONDecoder()
+        let jars = try decoder.decode(Normalized.self, from: JSONSerialization.data(withJSONObject: normalized)).jars
+        return (jars, try decoder.decode(Raw.self, from: response).utxos.filter(\.canFundBond))
     }
     func payments() async throws -> [JoinBlaketPayment] {
 #if DEBUG
@@ -247,11 +261,12 @@ private struct JarsSendView: View {
         bondInventory = nil
         bondInventory = try await client.bonds(authorization)
     }
-    func prepareBond(month: String) async throws {
-        guard let client, let authorization else { throw JoinBlaketError.sessionExpired }
-        bondAddress = nil; bondMonth = ""
-        let address = try await client.bondAddress(month: month, authorization: authorization)
-        bondMonth = month; bondAddress = address
+    func prepareBond(month: String) async throws -> String {
+#if DEBUG
+        if previewOnly { return "bcrt1qsyntheticrecipient" }
+#endif
+        guard canSend, let client, let authorization else { throw JoinBlaketError.sessionExpired }
+        return try await client.bondAddress(month: month, authorization: authorization)
     }
     func maker(start: Bool, minimum: UInt64, fee: UInt64, relativeFee: String? = nil) async throws {
         guard let client, let authorization else { return }
@@ -272,7 +287,6 @@ private struct JarsSendView: View {
     }
     func preview() async throws {
         previewOnly = true
-        if ProcessInfo.processInfo.arguments.contains("-jam-bond-funding-preview") { bondMonth = "2099-12"; bondAddress = "bcrt1qsyntheticrecipient" }
         selectedWallet = "UI test fixture · no live funds"
         if ProcessInfo.processInfo.arguments.contains("-jam-bond-withdraw-preview") {
             let fixture: [String: Any] = ["wallet": selectedWallet, "identity": "xbt-regtest:" + String(repeating: "c", count: 64), "chain_time": 1800000001,
@@ -280,12 +294,11 @@ private struct JarsSendView: View {
             bondInventory = try JSONDecoder().decode(JoinBlaketBondInventory.self, from: JSONSerialization.data(withJSONObject: fixture))
         }
         let rows: [[String: Any]] = [
-            ["utxo": String(repeating: "00", count: 32) + ":0", "value": 200000, "mixdepth": 0, "confirmations": 6, "frozen": false],
+            ["utxo": String(repeating: "00", count: 32) + ":0", "value": 200000, "mixdepth": ProcessInfo.processInfo.arguments.contains("-jam-bond-funding-preview") ? 3 : 0, "confirmations": 6, "frozen": false],
             ["utxo": String(repeating: "00", count: 32) + ":1", "value": 75000, "mixdepth": 1, "confirmations": 0, "frozen": false],
         ]
-        let normalized = try await NativeWallet.shared.joinBlaketJars(JSONSerialization.data(withJSONObject: ["utxos": rows]))
-        struct Response: Decodable { let jars: [JoinBlaketJar] }
-        jars = try JSONDecoder().decode(Response.self, from: JSONSerialization.data(withJSONObject: normalized)).jars
+        let snapshot = try await Self.inventory(JSONSerialization.data(withJSONObject: ["utxos": rows]))
+        jars = snapshot.jars; coins = snapshot.coins
         session = try JSONDecoder().decode(JoinBlaketSession.self, from: Data("{\"session\":true,\"maker_running\":false,\"coinjoin_in_process\":false,\"wallet_name\":\"fixture\",\"rescanning\":false}".utf8))
     }
 #endif
@@ -299,7 +312,7 @@ struct JoinBlaketView: View {
     private struct SendContext: Identifiable {
         let id = UUID()
         let jar: JoinBlaketJar
-        var bond: (address: String, month: String)? = nil
+        var bond: JarBondFunding? = nil
         var withdrawal: JoinBlaketBondCoin? = nil
     }
     @State private var sendContext: SendContext?
@@ -319,11 +332,11 @@ struct JoinBlaketView: View {
     @State private var marketUnavailable = false
     @State private var confirmMaker = false
     @State private var showPayments = false
+    @State private var bondJar: UInt8?
+    @State private var bondInputs: Set<String> = []
     @State private var bondMonth = ""
     @State private var bondYear = Calendar(identifier: .gregorian).component(.year, from: Date())
     @State private var bondNumber = 0
-    @State private var reviewedBondMonth = ""
-    @State private var confirmBond = false
     @State private var pairingText = ""
     @State private var pairingReview: JoinBlaketPairing?
     @State private var scanningPairing = false
@@ -353,7 +366,7 @@ struct JoinBlaketView: View {
             .onChange(of: model.connection.endpoint) { _, _ in closeSessionPages() }
             .onChange(of: model.selectedWallet) { _, _ in closeSessionPages() }
             .onChange(of: model.authorizationRevision) { _, _ in closeSessionPages() }
-            .onChange(of: makerPage) { _, _ in confirmMaker = false; confirmBond = false }
+            .onChange(of: makerPage) { _, _ in confirmMaker = false }
             .disabled(model.busy)
             .navigationDestination(item: $makerPage) { toolPage($0) }
             .sheet(item: $sendContext, onDismiss: { if openSendActivity { openSendActivity = false; showPayments = true } }) { context in
@@ -375,7 +388,12 @@ struct JoinBlaketView: View {
 #if DEBUG
             .task {
                 if ProcessInfo.processInfo.arguments.contains("-joinblaket-preview") {
-                    do { try await model.preview(); showPayments = ProcessInfo.processInfo.arguments.contains("-jam-recovery-preview") } catch { model.message = error.localizedDescription }
+                    do {
+                        try await model.preview()
+                        if ProcessInfo.processInfo.arguments.contains("-jam-bond-funding-preview") {
+                            bondYear = 2099; bondNumber = 12; updateBondMonth()
+                        }
+                        showPayments = ProcessInfo.processInfo.arguments.contains("-jam-recovery-preview") } catch { model.message = error.localizedDescription }
                 }
             }
 #endif
@@ -385,7 +403,8 @@ struct JoinBlaketView: View {
         // A dismissed send must not reopen history for a replacement session.
         openSendActivity = false; showPayments = false; sendContext = nil
         makerPage = nil; market = nil; marketUnavailable = false
-        confirmMaker = false; confirmBond = false
+        bondJar = nil; bondInputs.removeAll()
+        confirmMaker = false
     }
     private var discardAction: ((String) async throws -> JoinBlaketPayment)? {
         guard model.canSend else { return nil }
@@ -451,7 +470,7 @@ struct JoinBlaketView: View {
             Divider()
             makerRoute(.market, subtitle: "Browse offers, fees and liquidity", icon: "chart.bar")
             Divider()
-            makerRoute(.bond, subtitle: "Lock date and bond address", icon: "lock.shield")
+            makerRoute(.bond, subtitle: "Choose jar coins and an unlock date", icon: "lock.shield")
             Divider()
             makerRoute(.guide, subtitle: "A short guide to earning", icon: "questionmark.circle")
         }
@@ -483,6 +502,11 @@ struct JoinBlaketView: View {
                     if let message = model.message { Text(message).font(.subheadline) }
                 }.walletPageContent()
             }.walletPageBackground().navigationTitle(page.rawValue).navigationBarTitleDisplayMode(.inline)
+                .onAppear {
+                    if (page == .settings || page == .bond) && !model.previewOnly {
+                        model.perform { try await model.refresh() }
+                    }
+                }
                 .disabled(model.busy)
                 .confirmationDialog(model.session?.maker_running == true ? "Stop your server’s maker?" : "Start making on your Jam server?", isPresented: $confirmMaker) {
                     Button(model.session?.maker_running == true ? "Stop maker" : "Start maker") {
@@ -491,21 +515,13 @@ struct JoinBlaketView: View {
                 } message: {
                     Text(model.session?.maker_running == true ? "Existing CoinJoins may need to finish before the maker stops." : "Minimum CoinJoin: \(minimum) sats. Your fee: \(relativeMode ? JoinBlaketMakerFee.label(relativeRate) + " of the CoinJoin amount" : makerFee + " sats per CoinJoin"). Mining fee contribution: 0 sats. The maker uses eligible Jam jars and keeps running when Paperclip closes.")
                 }
-                .alert("Create bond address?", isPresented: $confirmBond) {
-                    Button("Create address") {
-                        let month = reviewedBondMonth
-                        model.perform { try await model.prepareBond(month: month) }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Wallet: \(model.selectedWallet). Coins sent here will be locked until \(reviewedBondMonth)-01 at 00:00 UTC. Creating the address sends no funds. Review the amount and mining fee separately when funding. Earnings are not guaranteed.")
-                }
         }
     }
     private var makerSettings: some View {
         WalletSection("Your maker offer") {
             if model.session?.maker_running != true {
                 amountField("Minimum CoinJoin", text: $minimum, accessibility: "Minimum CoinJoin (sats)")
+                Text("Maker minimum: 27,300 sats or more. You can fund a bond separately.").font(.caption).foregroundStyle(PaperclipTheme.muted)
                 Picker("Maker fee type", selection: $relativeMode) {
                     Text("Fixed sats").tag(false); Text("Percentage").tag(true)
                 }.pickerStyle(.segmented)
@@ -525,7 +541,9 @@ struct JoinBlaketView: View {
                 }
                 Text("Your fee is paid to you when selected. Earnings are not guaranteed.").font(.caption).foregroundStyle(PaperclipTheme.muted)
                 Text(makerReadiness.nextStep).font(.subheadline).foregroundStyle(makerReadiness.canStart ? PaperclipTheme.muted : PaperclipTheme.orange)
-                DisclosureGroup("Setup checks · \(makerReadiness.completedChecks) of 5") { makerChecklist }
+                DisclosureGroup("Setup checks · \(makerReadiness.completedChecks) of 6") { makerChecklist }
+                if !model.previewOnly { Button("Refresh setup checks") { model.perform { try await model.refresh() } } }
+                Button("Set up a fidelity bond") { makerPage = .bond }.accessibilityIdentifier("maker-open-bond")
             }
             if model.session?.maker_running == true && model.needsRefresh { Text("Refresh maker status before continuing.").font(.subheadline) }
             Button(model.session?.maker_running == true ? "Stop maker" : "Review maker setup") { confirmMaker = true }
@@ -563,7 +581,7 @@ struct JoinBlaketView: View {
             Text("A maker offers coins for other people’s CoinJoins and can earn a fee when selected. Keep spendable coins in a jar and your server online. Your phone can close.").font(.subheadline)
             Text("JoinBlaket’s default takers require a fidelity bond. Bond coins remain yours but cannot be spent before the unlock date. They are separate from the coins your maker offers.").font(.subheadline)
             Text("Bond funding is public and can link back to its source. Back up your Jam wallet first; lock only coins you can leave untouched. A bond does not guarantee earnings.").font(.caption).foregroundStyle(PaperclipTheme.muted)
-            Text("1. Fund a jar and wait for confirmation. 2. Register a bond address, fund it separately and wait for confirmation. 3. Refresh and review your maker terms.").font(.subheadline)
+            Text("Fund a jar and wait for confirmation. In Fidelity bond, select coins from that jar and review the amount and unlock date. Once the bond confirms, review your maker terms.").font(.subheadline)
         }
     }
     private func amountField(_ title: String, text: Binding<String>, accessibility: String) -> some View {
@@ -639,7 +657,8 @@ struct JoinBlaketView: View {
         let ready = makerReadiness
         return VStack(alignment: .leading, spacing: 12) {
             makerStep(ready.terms, "Amount and fee valid", "Review the minimum amount and fee")
-            makerStep(ready.funds, "One jar covers the minimum", "Fund one jar and wait for confirmation")
+            makerStep(ready.hasConfirmedFunds, "Jar has confirmed funds", "Fund one jar and wait for confirmation")
+            makerStep(ready.funds, "One jar covers the minimum", "Choose a maker minimum covered by one jar")
             makerStep(ready.bond, "Bond funds detected", "Set up and fund a fidelity bond")
             makerStep(ready.server, "Jam is idle", "Wait for Jam to finish syncing or its current operation")
             makerStep(ready.fresh, "Status refreshed", "Refresh wallet status before continuing")
@@ -706,28 +725,54 @@ struct JoinBlaketView: View {
             }
             .onChange(of: bondYear) { _, _ in updateBondMonth() }
             .onChange(of: bondNumber) { _, _ in updateBondMonth() }
-            Text("Unlocks on the first day at 00:00 UTC. Creating the address sends no funds.").font(.caption).foregroundStyle(PaperclipTheme.muted)
-            Button("Review bond address") {
-                do { try JoinBlaketBond.validate(month: bondMonth); reviewedBondMonth = bondMonth; confirmBond = true }
-                catch { model.message = error.localizedDescription }
-            }.disabled(model.previewOnly)
-            if let address = model.bondAddress {
-                Text("Wallet: \(model.selectedWallet) · Unlocks \(model.bondMonth)-01 at 00:00 UTC.").font(.subheadline)
-                Text("Address ready; no funds sent. Back up your Jam wallet, then review the amount and mining fee in the wallet you fund it from.").font(.caption)
-                ReceiveCode(value: address).frame(maxWidth: .infinity)
-                Text(address).font(.footnote.monospaced()).textSelection(.enabled)
-                ShareLink(item: address) { Label("Share bond address", systemImage: "square.and.arrow.up") }
-                if let jar = model.jars.first(where: { $0.id == selectedJar }) {
-                    Button("Fund from \(jar.name)") { sendContext = SendContext(jar: jar, bond: (address, model.bondMonth)) }
-                        .buttonStyle(WalletPrimaryButtonStyle()).disabled(!model.canSend)
-                    Text("Uses your selected jar. Choose another jar on the Jars overview.").font(.caption).foregroundStyle(PaperclipTheme.muted)
-                }
+            Text("Unlocks on the first day at 00:00 UTC. Review the amount and mining fee before sending.").font(.caption).foregroundStyle(PaperclipTheme.muted)
+            bondFundingSelection
+
+        }
+    }
+    @ViewBuilder private var bondFundingSelection: some View {
+        let funded = model.jars.filter { $0.confirmed_sat > 0 }
+        if !model.canSend {
+            Text("To fund a bond from this phone, pair again with payment access.").font(.subheadline)
+        } else if let source = funded.first(where: { $0.id == (bondJar ?? selectedJar) }) ?? funded.first {
+            let eligible = model.coins.filter { $0.mixdepth == source.id }
+            let selection = eligible.filter { bondInputs.contains($0.id) }
+            Picker("Fund from", selection: Binding(get: { source.id }, set: { bondJar = $0; bondInputs.removeAll() })) {
+                ForEach(funded) { jar in Text(jar.name).tag(jar.id) }
             }
+            Text("Choose coins to lock").font(.headline)
+            ForEach(eligible) { coin in
+                Button {
+                    if bondInputs.contains(coin.id) { bondInputs.remove(coin.id) }
+                    else if selection.count < 200 { bondInputs.insert(coin.id) }
+                } label: {
+                    HStack {
+                        Image(systemName: bondInputs.contains(coin.id) ? "checkmark.circle.fill" : "circle")
+                        VStack(alignment: .leading) {
+                            Text(unit.display(coin.value))
+                            Text(coin.id).font(.caption2.monospaced()).foregroundStyle(PaperclipTheme.muted)
+                        }
+                    }
+                }.accessibilityIdentifier("bond-input-" + coin.id).accessibilityAddTraits(bondInputs.contains(coin.id) ? .isSelected : [])
+            }
+            Button("Continue to bond funding") {
+                let month = bondMonth, revision = model.authorizationRevision
+                model.perform {
+                    try JoinBlaketBond.validate(month: month)
+                    let address = try await model.prepareBond(month: month)
+                    guard revision == model.authorizationRevision, makerPage == .bond else { return }
+                    sendContext = SendContext(jar: source, bond: JarBondFunding(address: address, month: month, coins: selection))
+                }
+            }.buttonStyle(WalletPrimaryButtonStyle()).disabled(selection.isEmpty || bondNumber == 0 || model.needsRefresh)
+        } else {
+            Text("No confirmed, unfrozen jar coins are available to fund a bond.").font(.subheadline)
+        }
+        if !model.previewOnly {
+            Button("Refresh jar coins") { model.perform { try await model.refresh() } }
         }
     }
     private func updateBondMonth() {
         bondMonth = String(format: "%04d-%02d", bondYear, bondNumber)
-        model.bondAddress = nil; model.bondMonth = ""
     }
 }
 

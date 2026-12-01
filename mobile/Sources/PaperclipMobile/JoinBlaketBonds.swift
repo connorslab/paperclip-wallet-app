@@ -1,5 +1,15 @@
 import Foundation
 
+/// Ordinary outputs available to select from one jar, after the native inventory validator succeeds.
+public struct JoinBlaketJarCoin: Decodable, Sendable, Identifiable {
+    public let utxo: String, value: UInt64, mixdepth: UInt8, confirmations: Int64, frozen: Bool
+    public let locktime: String?
+    public var id: String { utxo }
+    public var canFundBond: Bool {
+        value > 0 && mixdepth < 5 && confirmations > 0 && !frozen && (locktime ?? "").isEmpty &&
+            JoinBlaketBondCoin.validOutpoint(utxo)
+    }
+}
 public struct JoinBlaketBondCoin: Decodable, Sendable, Identifiable {
     public let outpoint: String
     public let value_sat: UInt64, confirmations: UInt32

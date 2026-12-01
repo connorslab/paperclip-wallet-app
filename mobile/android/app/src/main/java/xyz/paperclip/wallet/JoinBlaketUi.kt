@@ -44,6 +44,7 @@ internal class JoinBlaketUiState {
 	val authorization = mutableStateOf<JoinBlaketAuthorization?>(null)
 	val session = mutableStateOf<JSONObject?>(null)
 	val jars = mutableStateOf(emptyList<JSONObject>())
+	val fundingCoins = mutableStateOf(emptyList<JarFundingCoin>())
 	val selected = mutableIntStateOf(0)
 	val address = mutableStateOf<String?>(null)
 	val minimum = mutableStateOf("100000")
@@ -74,6 +75,7 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 	var authorization by state.authorization
 	var session by state.session
 	var jars by state.jars
+	var fundingCoins by state.fundingCoins
 	var selected by state.selected
 	var address by state.address
 	var busy by remember { mutableStateOf(false) }
@@ -105,6 +107,10 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 	var bondMonth by state.bondMonth
 	var bondAddress by state.bondAddress
 	val showBond = makerPage == "Fidelity bond"
+	var bondSource by remember(showBond, wallet) { mutableIntStateOf(selected) }
+	val fundedJars = jars.filter { row -> fundingCoins.any { it.jar == row.getInt("id") } }
+	val sourceJar = fundedJars.firstOrNull { it.getInt("id") == bondSource } ?: fundedJars.firstOrNull()
+	var sendingJar by remember { mutableIntStateOf(0) }
 	var reviewedBondMonth by remember { mutableStateOf<String?>(null) }
 	var pairingText by remember { mutableStateOf("") }
 	var pairingReview by remember { mutableStateOf<JoinBlaketPairing?>(null) }
@@ -128,10 +134,14 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 	}
 	suspend fun refresh(c: JoinBlaketClient, auth: JoinBlaketAuthorization) {
 		needsRefresh = true
-		val current = c.status(auth)
-		val response = WalletEngine.shared(context).joinBlaketJars(c.coins(auth)).getJSONArray("jars")
-		jars = (0 until response.length()).map { response.getJSONObject(it) }
-		session = current; needsRefresh = false
+		val snapshot = c.snapshot(auth, WalletEngine.shared(context))
+		jars = snapshot.jars; fundingCoins = snapshot.fundingCoins
+		session = snapshot.session; needsRefresh = false
+	}
+	LaunchedEffect(state) {
+		val c = client
+		val auth = authorization
+		if (needsRefresh && c != null && auth != null && session != null) run { refresh(c, auth) }
 	}
 	suspend fun pair(text: String, save: Boolean = true) {
 		val value = JoinBlaketPairing.parse(text)
@@ -139,11 +149,10 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 		try {
 			val c = JoinBlaketClient.open(context, value.connection, value); val auth = value.authorization()
 			pairingStage = "verify"
-			val current = c.status(auth)
-			val rows = WalletEngine.shared(context).joinBlaketJars(c.coins(auth)).getJSONArray("jars")
+			val snapshot = c.snapshot(auth, WalletEngine.shared(context))
 			if (save) SecureStore(context).write("jars-pairing", text.toByteArray())
-			client = c; authorization = auth; wallet = value.wallet; session = current
-			jars = (0 until rows.length()).map { rows.getJSONObject(it) }; paired = true; needsRefresh = false
+			client = c; authorization = auth; wallet = value.wallet; session = snapshot.session
+			jars = snapshot.jars; fundingCoins = snapshot.fundingCoins; selected = 0; paired = true; needsRefresh = false
 			address = null; bondAddress = null; bondMonth = ""; pairingText = ""; pairingReview = null
 		} finally { pairingStage = null }
 	}
@@ -187,7 +196,7 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 		OutlinedTextField(pin, { pin = it }, label = { Text("Certificate SHA256 (optional)") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
 		Row { Text("Use Tor", Modifier.weight(1f)); Switch(tor, { tor = it }, enabled = !busy) }
 		WalletPrimaryButton(enabled = !busy, onClick = { run {
-			authorization = null; jars = emptyList(); address = null; wallets = emptyList(); bondAddress = null; bondMonth = ""; paired = false
+			authorization = null; jars = emptyList(); fundingCoins = emptyList(); address = null; wallets = emptyList(); bondAddress = null; bondMonth = ""; paired = false
 			val c = JoinBlaketClient.open(context, JoinBlaketConnection(endpoint.trim(), pin.trim(), if (tor) "builtin" else ""))
 			wallets = c.wallets(); wallet = wallets.firstOrNull().orEmpty(); client = c
 			if (wallets.isEmpty()) message = "Create a separate wallet in Jam, then refresh this connection."
@@ -215,7 +224,7 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 					Text("Paired with your Paperclip host", style = MaterialTheme.typography.bodySmall)
 					TextButton(enabled = !busy, onClick = { run {
 						SecureStore(context).delete("jars-pairing")
-						client = null; authorization = null; session = null; jars = emptyList(); paired = false
+						client = null; authorization = null; session = null; jars = emptyList(); fundingCoins = emptyList(); paired = false
 						wallet = ""; wallets = emptyList(); address = null; bondAddress = null; bondMonth = ""
 					} }) { Text("Forget this connection") }
 				}
@@ -260,8 +269,8 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 			Box(Modifier.fillMaxHeight(0.94f)) { JoinBlaketRecoveryPage(checkNotNull(client), checkNotNull(authorization)) { showPayments = false } }
 		}
 		if (showSend) ModalBottomSheet(onDismissRequest = { showSend = false }, containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-			JarsSendPage(checkNotNull(client), checkNotNull(authorization), if(sendWithdrawal != null) 0 else selected, jars.first { it.getInt("id") == if(sendWithdrawal != null) 0 else selected }.getString("name"),
-				close = { showSend = false }, activity = { showSend = false; showPayments = true }, bond = sendBond, withdrawal = sendWithdrawal)
+			JarsSendPage(checkNotNull(client), checkNotNull(authorization), if(sendWithdrawal != null) 0 else sendingJar, jars.first { it.getInt("id") == if(sendWithdrawal != null) 0 else sendingJar }.getString("name"),
+				close = { showSend = false }, activity = { showSend = false; showPayments = true }, bond = sendBond, withdrawal = sendWithdrawal, fundingCoins = fundingCoins.filter { it.jar == sendingJar })
 		}
 		WalletColumns(primary = {
 		jars.firstOrNull { it.getInt("id") == selected }?.let { jar ->
@@ -272,7 +281,7 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 						val amount = jar.getLong(field)
 						if (amount > 0 || field == "confirmed_sat") Row(Modifier.fillMaxWidth()) { Text(label, Modifier.weight(1f)); Text(unit.display(amount)) }
 					}
-					WalletPrimaryButton(enabled = !busy && (!paired || client?.canDiscardReviews == true), modifier = Modifier.fillMaxWidth(), onClick = { sendWithdrawal = null; sendBond = null; showSend = true }) { Text("Send from ${jar.getString("name")}") }
+					WalletPrimaryButton(enabled = !busy && (!paired || client?.canDiscardReviews == true), modifier = Modifier.fillMaxWidth(), onClick = { sendWithdrawal = null; sendBond = null; sendingJar = selected; showSend = true }) { Text("Send from ${jar.getString("name")}") }
 					if (paired && client?.canDiscardReviews != true) Text("This pairing manages jars. Sending requires a payment-authorized connection.", style = MaterialTheme.typography.bodySmall)
 					WalletPrimaryButton(enabled = !busy, onClick = { run { address = checkNotNull(client).receiveAddress(selected, checkNotNull(authorization)) } }) { Text("Receive into ${jar.getString("name")}") }
 					address?.let { NodeReceiveCode(it); SelectionContainer { Text(it) } }
@@ -289,7 +298,7 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 				Text("Earn with your jars", style = MaterialTheme.typography.titleMedium)
 				Text(if (running) "Maker running" else "Maker paused", color = MaterialTheme.colorScheme.onSurfaceVariant)
 				if (!running) Text(readiness.nextStep, style = MaterialTheme.typography.bodySmall)
-				for ((title, detail) in listOf("Maker settings" to "Your fee and minimum amount", "Order book" to "Browse offers, fees and liquidity", "Fidelity bond" to "Lock date and bond address", "How earning works" to "A short guide to earning")) {
+				for ((title, detail) in listOf("Maker settings" to "Your fee and minimum amount", "Order book" to "Browse offers, fees and liquidity", "Fidelity bond" to "Choose a jar, coins and unlock date", "How earning works" to "A short guide to earning")) {
 					TextButton(onClick = { makerPage = title }, modifier = Modifier.fillMaxWidth()) {
 						Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
 							Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -329,11 +338,12 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 									if (relativeMode) Text(JoinBlaketMakerFee.example(relativeRate), style = MaterialTheme.typography.bodySmall)
 									Text("Your fee is paid to you when selected. Earnings are not guaranteed.", style = MaterialTheme.typography.bodySmall)
 									Text(readiness.nextStep, color = if (readiness.canStart) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
-									TextButton(onClick = { showChecks = !showChecks }) { Text("Setup checks · ${readiness.completedChecks} of 5") }
+									TextButton(onClick = { showChecks = !showChecks }) { Text("Setup checks · ${readiness.completedChecks} of 6") }
 									if (showChecks) {
 									for ((complete, ready, needed) in listOf(
 										Triple(readiness.terms, "Amount and fee valid", "Review the minimum amount and fee"),
-										Triple(readiness.funds, "One jar covers the minimum", "Fund one jar and wait for confirmation"),
+										Triple(readiness.hasConfirmedFunds, "Jar has confirmed funds", "Fund one jar and wait for confirmation"),
+										Triple(readiness.funds, "One jar covers the minimum", "Choose a maker minimum covered by one jar"),
 										Triple(readiness.bond, "Bond funds detected", "Set up and fund a fidelity bond"),
 										Triple(readiness.server, "Jam is idle", "Wait for Jam to finish syncing or its current operation"),
 										Triple(readiness.fresh, "Status refreshed", "Refresh wallet status before continuing"),
@@ -343,6 +353,7 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 									}
 									}
 								}
+								if (!running) TextButton(onClick = { makerPage = "Fidelity bond" }) { Text("Set up a fidelity bond") }
 								if (running && needsRefresh) Text("Refresh maker status before continuing.")
 								WalletPrimaryButton(enabled = !busy && !needsRefresh && (running || readiness.canStart), onClick = { confirmMaker = true }) { Text(if (running) "Stop maker" else "Review maker setup") }
 							}
@@ -373,9 +384,10 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 								Text("A maker offers coins for other people’s CoinJoins and can earn a fee when selected. Keep spendable coins in a jar and your server online. Your phone can close.")
 								Text("JoinBlaket’s default takers require a fidelity bond. Bond coins remain yours but cannot be spent before the unlock date. They are separate from the coins your maker offers.")
 								Text("Bond funding is public and can link back to its source. Back up your Jam wallet first; lock only coins you can leave untouched. A bond does not guarantee earnings.", style = MaterialTheme.typography.bodySmall)
-								Text("1. Fund a jar and wait for confirmation. 2. Register a bond address, fund it separately and wait for confirmation. 3. Refresh and review your maker terms.")
+								Text("1. Fund a jar and wait for confirmation. 2. Choose confirmed coins from one jar to fund a bond. 3. Refresh and review your maker terms.")
 							}
 							if (showBond) {
+								message?.let { Text(it) }
                                 TextButton(enabled = !busy, onClick = { run { bondInventory = null; bondInventory = checkNotNull(client).bonds(checkNotNull(authorization)) } }) { Text("Check existing bonds") }
                                 bondInventory?.let { inventory ->
                                     if (inventory.bonds.isEmpty()) Text("No bond coins found in this Jam wallet.")
@@ -400,10 +412,18 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 								}) { Text("Review bond address") }
 								bondAddress?.let {
 									Text("Wallet: $wallet · Unlocks $bondMonth-01 at 00:00 UTC.")
-									WalletPrimaryButton(enabled = !busy && client?.canDiscardReviews == true, onClick = { sendWithdrawal = null; sendBond = Pair(it,bondMonth); makerPage = null; showSend = true }) { Text("Fund from ${jars.first { jar -> jar.getInt("id") == selected }.getString("name")}") }
-									Text("Uses your selected jar. Choose another jar on the Jars overview.",style=MaterialTheme.typography.bodySmall)
-									Text("Address ready; no funds sent. Back up your Jam wallet, then review the amount and mining fee in the wallet you fund it from.", style = MaterialTheme.typography.bodySmall)
-									NodeReceiveCode(it); SelectionContainer { Text(it) }
+									if (sourceJar != null) {
+										Text("Funding jar", style = MaterialTheme.typography.labelMedium)
+										FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+											for (row in fundedJars) FilterChip(selected = row.getInt("id") == sourceJar.getInt("id"),
+												enabled = !busy, onClick = { bondSource = row.getInt("id") }, label = { Text(row.getString("name")) })
+										}
+										WalletPrimaryButton(enabled = !busy && !needsRefresh && client?.canDiscardReviews == true, onClick = {
+											sendWithdrawal = null; sendBond = Pair(it,bondMonth); sendingJar = sourceJar.getInt("id"); makerPage = null; showSend = true
+										}) { Text("Fund from ${sourceJar.getString("name")}") }
+									} else Text("No confirmed, unfrozen coins are available to fund a bond.")
+									if (client?.canDiscardReviews == false) Text("Create a payment-authorized pairing on your host to fund a bond.")
+									TextButton(enabled = !busy, onClick = { run { refresh(checkNotNull(client), checkNotNull(authorization)) } }) { Text("Refresh jar funds") }
 								}
 							}
 							reviewedBondMonth?.let { reviewed ->
