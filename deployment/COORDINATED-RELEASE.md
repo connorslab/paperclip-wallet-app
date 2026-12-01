@@ -86,7 +86,26 @@ The installed PaulsCode Knots companion 29.5.0.0 had a synchronized mainnet
 tip, an active XBT version 2 header and working wallet RPC. It prunes old
 blocks and does not advertise a transaction index. Electrs Pruned was also
 installed. This host needs the candidate's `bitcoin` dependency variant to
-select the existing provider. Live backup and upgrade acceptance are pending.
+select the existing provider.
+
+The physical host subsequently completed the in-place update from 0.10.0 to
+0.10.1. Before the update, the stopped wallet was backed up to the release Mac.
+An isolated restore matched every file and directory in the 18-entry inventory,
+including contents, Linux ownership and permissions. The native app manager
+applied the private x86-64 candidate and selected the existing PaulsCode node.
+All three running container images matched their tested configurations. The
+original owner credential still worked, and Jars returned an empty wallet list
+over verified TLS. The restricted RPC filter reached the synchronized XBT
+mainnet provider. Only Paperclip Wallet used the private catalog.
+
+After the update, the physical gateway sent the phone request to Paperclip,
+which returned JSON HTTP 401 for an invalid grant. Owner requests continued to
+redirect to Umbrel login. iOS Simulator reached both the local hostname and LAN
+IP with the verified certificate pin. Android API 35 reached the LAN IP and
+required a test DNS mapping for the hostname. Both clients rejected an
+unrelated pin. On the installed candidate, the Jars pairing page could not
+discover the LAN certificate pin automatically, and the host advertised no
+onion endpoint. Physical QR scanning with a real grant remains unverified.
 
 The AMD64 candidate also passed an isolated test with the installed provider's
 exact 29.5.0.0 image. With pruning enabled and the transaction index disabled,
