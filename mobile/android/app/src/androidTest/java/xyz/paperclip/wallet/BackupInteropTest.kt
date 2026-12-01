@@ -83,6 +83,100 @@ class BackupInteropTest {
 		}
 	}
 
+	@Test fun portableReferencesSurviveRestoreRestartAndReexport() = runBlocking<Unit> {
+		val engine = WalletEngine.shared(instrumentation.targetContext)
+		val previous = engine.activeID()
+		val key = fixture().getString("publicRecoveryKey")
+		val encrypted = if (InstrumentationRegistry.getArguments().getString("testIosV3") == "true") {
+			File(instrumentation.targetContext.getExternalFilesDir(null), "backup-fixtures/ios-v3-regtest.pcbackup").readBytes()
+		} else instrumentation.context.assets.open("portable-v3-regtest.pcbackup").use { it.readBytes() }
+		var restored: String? = null
+		try {
+			engine.restore(encrypted, key, testOnly = true)
+			val id = checkNotNull(engine.activeID())
+			restored = id
+			engine.close()
+			engine.open()
+			val notices = engine.backupNotices(id).filter { it.kind != "unassigned_node" }
+			assertEquals(4, notices.size)
+			assertEquals(setOf("wallet_warning", "node_payment", "bridge_send", "bridge_receive"), notices.map { it.kind }.toSet())
+			assertTrue(notices.single { it.kind == "wallet_warning" }.reference.isEmpty())
+			val unrelatedHash = "ed".repeat(32)
+			assertTrue(runCatching { engine.requireClearRecovery(emptySet(), unrelatedHash, outgoing = true) }.isFailure)
+			engine.requireClearRecovery(emptySet(), unrelatedHash, outgoing = false)
+			assertTrue(listOf("node_payment", "bridge_send").all { kind ->
+				runCatching { engine.requireClearRecovery(setOf(kind)) }.isFailure
+			})
+			assertTrue(engine.checkBackup(encrypted, key))
+			val exported = engine.backup(key)
+			val output = File(instrumentation.targetContext.getExternalFilesDir(null), "backup-fixtures").apply { mkdirs() }
+			File(output, "android-v3-regtest.pcbackup").writeBytes(exported)
+			val plain = try { BackupCodec.open(exported, key) } finally { exported.fill(0) }
+			val second = try { BackupArchive.decode(plain) } finally { plain.fill(0) }
+			assertEquals(3, second.getInt("version"))
+			val envelope = second.getJSONObject("appRecovery")
+			assertEquals(4, envelope.getJSONArray("records").length())
+			envelope.put("owner", "0".repeat(64))
+			val modified = second.toString().toByteArray()
+			val bad = try { BackupCodec.seal(modified, key) } finally { modified.fill(0) }
+			try { assertTrue(runCatching { engine.checkBackup(bad, key) }.isFailure) } finally { bad.fill(0) }
+			assertEquals(id, engine.activeID())
+			assertTrue(runCatching { engine.acknowledgeUnidentifiedWarning(notices.single { it.kind == "node_payment" }) }.isFailure)
+			engine.acknowledgeUnidentifiedWarning(notices.single { it.kind == "wallet_warning" })
+			assertFalse(engine.backupNotices(id).any { it.kind == "wallet_warning" })
+			engine.requireClearRecovery(emptySet(), unrelatedHash, outgoing = true)
+			assertTrue(runCatching { engine.requireClearRecovery(setOf("node_payment")) }.isFailure)
+		} finally {
+			encrypted.fill(0)
+			restored?.let { id ->
+				val profile = engine.profiles().first { it.id == id }
+				engine.removeWallet(id, profile.name, "REMOVE ${profile.name}", true)
+			}
+			if (previous != null && engine.profiles().any { it.id == previous }) engine.select(previous)
+		}
+	}
+
+	@Test fun recipientPreimageResolvesOnlyItsOriginalBridgeSend() = runBlocking<Unit> {
+		val engine = WalletEngine.shared(instrumentation.targetContext)
+		val previous = engine.activeID()
+		val key = fixture().getString("publicRecoveryKey")
+		val archive = instrumentation.context.assets.open("portable-v3-regtest.pcbackup").use {
+			val plain = BackupCodec.open(it.readBytes(), key)
+			try { BackupArchive.decode(plain) } finally { plain.fill(0) }
+		}
+		val proof = "00".repeat(32)
+		val hash = java.security.MessageDigest.getInstance("SHA-256").digest(ByteArray(32)).joinToString("") { "%02x".format(it) }
+		val rows = PortablePaymentRecovery.records(archive.getJSONObject("appRecovery").getJSONArray("records"))
+		rows.single { it.opt("kind") == "bridge_send" }.apply {
+			put("paymentHash", hash); remove("bridgeStatusToken"); remove("nodeEndpoint"); remove("nodeImplementation")
+		}
+		val plain = archive.toString().toByteArray()
+		val encrypted = try { BackupCodec.seal(plain, key) } finally { plain.fill(0) }
+		var created: String? = null
+		try {
+			engine.restore(encrypted, key, testOnly = true)
+			val id = checkNotNull(engine.activeID()).also { created = it }
+			val notices = engine.backupNotices(id)
+			val outgoing = notices.single { it.kind == "bridge_send" }
+			assertTrue(runCatching { engine.verifyRecipientProof(outgoing, "11".repeat(32)) }.isFailure)
+			assertTrue(runCatching { engine.verifyRecipientProof(notices.single { it.kind == "bridge_receive" }, proof) }.isFailure)
+			assertTrue(runCatching { engine.requireClearRecovery(setOf("bridge_send")) }.isFailure)
+			engine.verifyRecipientProof(outgoing, proof)
+			assertFalse(engine.backupNotices(id).any { it.kind == "bridge_send" })
+			assertTrue(runCatching { engine.requireClearRecovery(setOf("bridge_send")) }.isFailure)
+			engine.acknowledgeUnidentifiedWarning(notices.single { it.kind == "wallet_warning" })
+			engine.requireClearRecovery(setOf("bridge_send"))
+			assertTrue(engine.backupNotices(id).any { it.kind == "bridge_receive" })
+		} finally {
+			encrypted.fill(0)
+			created?.let { id ->
+				val profile = engine.profiles().first { it.id == id }
+				engine.removeWallet(id, profile.name, "REMOVE ${profile.name}", true)
+			}
+			if (previous != null && engine.profiles().any { it.id == previous }) engine.select(previous)
+		}
+	}
+
 	private fun verifyAndExport(encrypted: ByteArray, fixture: JSONObject) {
 		val context = instrumentation.targetContext
 		runBlocking { WalletEngine.shared(context).close() }

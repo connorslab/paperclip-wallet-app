@@ -338,6 +338,19 @@ internal constructor(val connection: NodeConnection, private val client: OkHttpC
 		return NodeInvoiceReceipt.decode(result, lnd, invoice)
 	}
 
+	/** Load the original invoice from the bound node and verify its hash and amount before using its receipt. */
+	suspend fun recoveredReceipt(hash: String): NodeInvoiceReceipt {
+		require(hash.matches(Regex("[0-9a-f]{64}")))
+		val result = request(if (lnd) "v1/invoice/$hash" else "v1/listinvoices",
+			if (lnd) null else JSONObject().put("payment_hash", hash))
+		val text = if (lnd) result.getString("payment_request") else {
+			PortablePaymentRecovery.records(result.getJSONArray("invoices")).single { it.optString("payment_hash").lowercase() == hash }.getString("bolt11")
+		}
+		val invoice = BridgeInvoice(text)
+		require(invoice.hash == hash)
+		return NodeInvoiceReceipt.decode(result, lnd, invoice)
+	}
+
 	suspend fun track(hash: String): JSONObject {
 		require(hash.matches(Regex("[0-9a-f]{64}")))
 		if (!lnd) return request("v1/listpays", JSONObject().put("payment_hash", hash))

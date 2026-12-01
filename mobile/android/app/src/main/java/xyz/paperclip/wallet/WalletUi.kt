@@ -431,7 +431,7 @@ internal fun PaperclipApp(
 										"Message signing" -> MessageSigning(s, model)
 										"On-chain tools" -> OnchainTools(s, model)
 										"Connections" -> Connections(s, model, connectionDraft)
-										"Backup" -> Backup(s, ::navigate)
+										"Backup" -> Backup(s, model, ::navigate)
 										"Save backup" -> BackupExport(s, model)
 										"Check backup" -> BackupCheck(s)
 										"Restore backup" -> CardBlock("Restore as another wallet") {
@@ -1443,8 +1443,35 @@ private fun Connections(s: WalletState, model: WalletModel, draft: MutableState<
 }
 
 @Composable
-private fun Backup(s: WalletState, navigate: (String) -> Unit) {
+private fun Backup(s: WalletState, model: WalletModel, navigate: (String) -> Unit) {
 	val records = LocalContext.current.getSharedPreferences("backup-records", 0)
+	LaunchedEffect(s.activeID) { if (s.activeID.isNotEmpty()) model.loadRecoveryNotices(s.activeID) }
+	var confirmation by remember(s.activeID) { mutableStateOf<RecoveryNotice?>(null) }
+	var proofFor by remember(s.activeID) { mutableStateOf<RecoveryNotice?>(null) }
+	s.recoveryNodeReview?.takeIf { it.notice.wallet == s.activeID }?.let { review ->
+		androidx.compose.material3.AlertDialog(onDismissRequest = model::dismissRecoveryNode,
+			title = { Text("Is this the original node?") },
+			text = { Text("Link this payment to ${review.implementation.uppercase()} at ${review.origin} only if this is the node you used for the payment.") },
+			confirmButton = { TextButton(onClick = { model.confirmRecoveryNode(review) }) { Text("Link original node") } },
+			dismissButton = { TextButton(onClick = model::dismissRecoveryNode) { Text("Cancel") } })
+	}
+	proofFor?.let { notice ->
+		var proof by remember(notice) { mutableStateOf("") }
+		androidx.compose.material3.AlertDialog(onDismissRequest = { proofFor = null },
+			title = { Text("Verify recipient proof") },
+			text = { Field("64-character payment preimage", proof, secret = true) { proof = it } },
+			confirmButton = { TextButton(enabled = proof.trim().length == 64, onClick = {
+				model.checkRecipientProof(notice, proof); proofFor = null
+			}) { Text("Verify proof") } },
+			dismissButton = { TextButton(onClick = { proofFor = null }) { Text("Cancel") } })
+	}
+	confirmation?.let { notice ->
+		androidx.compose.material3.AlertDialog(onDismissRequest = { confirmation = null },
+			title = { Text("Did you verify this payment?") },
+			text = { Text("This warning has no payment reference. Paperclip cannot determine whether funds were sent. Acknowledge it only after checking the outcome independently. This clears the warning without sending a payment.") },
+			confirmButton = { TextButton(onClick = { confirmation = null; model.reviewBackupNotice(notice, independentlyVerified = true) }) { Text("I verified the outcome") } },
+			dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Keep warning") } })
+	}
 	WalletColumns(primary = {
 		CardBlock("Your recovery plan") {
 			for ((prefix, title) in listOf("saved-" to "Last file saved", "checked-" to "Last restore check")) {
@@ -1454,6 +1481,40 @@ private fun Backup(s: WalletState, navigate: (String) -> Unit) {
 			Text("Recorded on this device. Your storage provider manages cloud upload.", style = MaterialTheme.typography.bodySmall)
 		}
 	}, secondary = {
+		if (s.recoveryNotices.any { it.wallet == s.activeID } || s.recoveryMessage.isNotEmpty()) {
+			CardBlock("Payment recovery") {
+				for (notice in s.recoveryNotices.filter { it.wallet == s.activeID }) {
+					Text(when (notice.kind) {
+						"node_payment" -> "Outgoing node payment"
+						"bridge_send" -> "Bridge send"
+						"bridge_receive" -> "Bridge receive"
+						"unassigned_node" -> "Older node payment"
+						"unassigned_bridge_send" -> "Older Bridge send"
+						"unassigned_bridge_receive" -> "Older Bridge receive"
+						else -> "Wallet payment"
+					}, fontWeight = FontWeight.SemiBold)
+					if (notice.reference.isNotEmpty()) SelectionContainer { Text(notice.reference, style = MaterialTheme.typography.bodySmall) }
+					if (notice.endpoint.isNotEmpty()) Text(notice.endpoint, style = MaterialTheme.typography.bodySmall)
+					if (notice.kind.startsWith("unassigned_")) {
+						val name = s.profiles.firstOrNull { it.id == s.activeID }?.name.orEmpty()
+						Text("If this payment belongs to $name, include it in this wallet’s next backup.")
+						OutlinedButton(enabled = !s.busy, onClick = { model.reviewBackupNotice(notice) }) { Text("Assign to $name") }
+					} else if (notice.reference.isEmpty()) {
+						Text("The original warning had no payment reference. Verify the outcome in the original wallet or with the recipient before sending again.")
+						OutlinedButton(enabled = !s.busy, onClick = { confirmation = notice }) { Text("Review warning") }
+					} else {
+						if (notice.kind in setOf("node_payment", "bridge_receive", "bridge_send") && notice.endpoint.isEmpty()) {
+							TextButton(enabled = !s.busy, onClick = { model.prepareRecoveryNode(notice) }) { Text("Link original node") }
+						}
+						OutlinedButton(enabled = !s.busy, onClick = { model.reviewBackupNotice(notice) }) { Text("Check payment status") }
+						if (notice.kind == "bridge_send") {
+							TextButton(enabled = !s.busy, onClick = { proofFor = notice }) { Text("Use recipient payment proof") }
+						}
+					}
+				}
+				if (s.recoveryMessage.isNotEmpty()) Text(s.recoveryMessage)
+			}
+		}
 		CardBlock("Backup actions") {
 			SettingsLink("Save a backup", "Encrypt your keys and Ark state", Icons.Default.CloudUpload) { navigate("Save backup") }
 			SettingsLink("Check a saved backup", "Verify its file and recovery key", Icons.Default.VerifiedUser) { navigate("Check backup") }
@@ -1494,7 +1555,7 @@ private fun BackupExport(s: WalletState, model: WalletModel) {
 		}
 		TextButton(onClick = { scopeExpanded = !scopeExpanded }) { Text("What this backup includes") }
 		if (scopeExpanded) {
-			Text("Wallet keys, the native Ark recovery database and saved native sends. Older app payment warnings, Bridge history and node connections stay on this device. Restore new backups with the current app version.")
+			Text("Includes wallet keys, Ark state, saved native sends and this wallet’s unresolved payment references. Reconnect your original node to check its payments. Node credentials stay on this device. Assign older payments without a wallet association in Backup & recovery before exporting.")
 			Text("Save a fresh backup after using Ark. A backup does not stop VTXO expiry; keep refreshing funds.")
 		}
 	}

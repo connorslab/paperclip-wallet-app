@@ -217,6 +217,7 @@ class LightningModel(app: Application) : AndroidViewModel(app) {
 					amount.takeIf { it.isNotBlank() }?.let(WalletModel::positiveAmount),
 					cap,
 				)
+		WalletEngine.shared(getApplication()).requireClearRecovery(setOf("node_payment"), review.hash)
 		change { it.copy(review = review) }
 	}
 
@@ -230,10 +231,13 @@ class LightningModel(app: Application) : AndroidViewModel(app) {
 		check(!unresolved())
 		val r = mutable.value.review ?: error("Review the invoice first")
 		require(r.valid()) { "Invoice expired. Review again." }
+		val engine = WalletEngine.shared(getApplication())
+		engine.requireClearRecovery(setOf("node_payment"), r.hash)
 		val c = mutable.value.connection
 		val pending =
 			JSONObject()
 				.put("hash", r.hash)
+				.put("wallet", engine.activeID())
 				.put("invoice", r.invoice)
 				.put("amount_msat", r.msat.toString())
 				.put("maximum_fee_sat", r.feeSat.toString())

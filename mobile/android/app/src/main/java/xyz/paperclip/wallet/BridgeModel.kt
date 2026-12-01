@@ -152,12 +152,7 @@ internal class BridgeModel(app: Application) : AndroidViewModel(app) {
 		change { it.copy(record = record, nativeQuote = null, nodeReview = null) }
 	}
 
-	private fun unsettled(r: JSONObject) =
-		r.optBoolean("submitted") &&
-			!r.optBoolean("verified") &&
-			!(r.optBoolean("receive") && r.optString("node_state") == "ended") &&
-			!(r.optString("funding") in listOf("failed", "not_sent") &&
-				r.optString("bridge") in listOf("failed", "aborted", "expired"))
+	private fun unsettled(r: JSONObject) = PortablePaymentRecovery.unsettledBridge(r)
 
 	private suspend fun node(): LightningNode {
 		val c =
@@ -193,6 +188,10 @@ internal class BridgeModel(app: Application) : AndroidViewModel(app) {
 			reviewSession.check(ticket)
 			loadJournal()
 			require(source in listOf("ark", "node"))
+			if (!receiveXbt) {
+				engine.requireClearRecovery(setOf("bridge_send", "bridge_receive") + if (source == "node") setOf("node_payment") else emptySet(),
+					outgoing = false) // The target hash is checked below before requesting a quote.
+			}
 			check((0 until journal.length()).none { unsettled(journal.getJSONObject(it)) }) {
 				"Check the existing bridge payment before creating another"
 			}
@@ -207,6 +206,7 @@ internal class BridgeModel(app: Application) : AndroidViewModel(app) {
 				)
 			reviewSession.check(ticket)
 			target.validateTarget(receiveXbt)
+			engine.requireClearRecovery(emptySet(), target.hash, outgoing = !receiveXbt)
 			if (receiveXbt) {
 				target.validateNodeReceive(checkNotNull(requestedAmount), checkNotNull(n).receivedInvoice(target))
 			}
@@ -286,6 +286,9 @@ internal class BridgeModel(app: Application) : AndroidViewModel(app) {
 		val quote = BridgeQuote(old.getJSONObject("quote"))
 		val hold = quote.validate(target, false)
 		val source = old.getString("source")
+		val originalWallet = old.opt("wallet") as? String
+		check(engine.activeID() == originalWallet) { "Select the original wallet and review again" }
+		engine.requireClearRecovery(setOf("bridge_send", "bridge_receive") + if (source == "node") setOf("node_payment") else emptySet(), hold.hash)
 		val native = mutable.value.nativeQuote
 		val review = mutable.value.nodeReview
 		if (source == "ark") {
@@ -347,6 +350,7 @@ internal class BridgeModel(app: Application) : AndroidViewModel(app) {
 					val nodeIntent =
 						JSONObject()
 							.put("hash", hold.hash)
+							.put("wallet", originalWallet)
 							.put("invoice", hold.text)
 							.put("amount_msat", hold.msat.toString())
 							.put("maximum_fee_sat", review!!.feeSat.toString())

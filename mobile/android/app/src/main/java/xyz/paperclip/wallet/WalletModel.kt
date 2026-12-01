@@ -37,6 +37,9 @@ data class WalletState(
 	val backup: ByteArray? = null,
 	val backupSaved: Boolean = false,
 	val backupStatus: String = "",
+	val recoveryNotices: List<RecoveryNotice> = emptyList(),
+	val recoveryMessage: String = "",
+	val recoveryNodeReview: RecoveryNodeReview? = null,
 	val exitStatus: JSONObject? = null,
 	val expiryHeight: Long? = null,
 	val network: String = "xbt-mainnet",
@@ -100,6 +103,7 @@ class WalletModel internal constructor(
 				network = network,
 				profiles = profiles,
 				activeID = id,
+				recoveryNotices = emptyList(), recoveryMessage = "", recoveryNodeReview = null,
 				hardwareBoardSourceID = null,
 			)
 		}
@@ -146,6 +150,7 @@ class WalletModel internal constructor(
 				it.copy(
 					profiles = profiles,
 					activeID = id,
+					recoveryNotices = emptyList(), recoveryMessage = "", recoveryNodeReview = null,
 					hardwareBoardSourceID = null,
 					hasWallet = profiles.isNotEmpty(),
 					network = network,
@@ -177,6 +182,7 @@ class WalletModel internal constructor(
 				ark = null,
 				profiles = profiles,
 				activeID = id,
+				recoveryNotices = emptyList(), recoveryMessage = "", recoveryNodeReview = null,
 				hardwareBoardSourceID = null,
 			)
 		}
@@ -201,6 +207,7 @@ class WalletModel internal constructor(
 		change {
 			it.copy(
 				activeID = id,
+				recoveryNotices = emptyList(), recoveryMessage = "", recoveryNodeReview = null,
 				hardwareBoardSourceID = boardingSourceID,
 				network = selection.network,
 				chain = selection.balance,
@@ -235,6 +242,7 @@ class WalletModel internal constructor(
 			it.copy(
 				profiles = profiles,
 				activeID = id,
+				recoveryNotices = emptyList(), recoveryMessage = "", recoveryNodeReview = null,
 				hardwareBoardSourceID = null,
 				hasWallet = true,
 				phrase = "",
@@ -271,6 +279,7 @@ class WalletModel internal constructor(
 				it.copy(
 					profiles = profiles,
 					activeID = id,
+					recoveryNotices = emptyList(), recoveryMessage = "", recoveryNodeReview = null,
 					hardwareBoardSourceID = null,
 					hasWallet = true,
 					phrase = "",
@@ -653,6 +662,49 @@ class WalletModel internal constructor(
 		refresh()
 	}
 
+	suspend fun loadRecoveryNotices(id: String) {
+		try {
+			val notices = engine.backupNotices(id)
+			change { if (it.activeID == id) it.copy(recoveryNotices = notices, recoveryMessage = "") else it }
+		} catch (e: kotlinx.coroutines.CancellationException) { throw e }
+		catch (_: Exception) {
+			change { if (it.activeID == id) it.copy(recoveryMessage = "Could not read payment recovery records.") else it }
+		}
+	}
+
+	fun prepareRecoveryNode(notice: RecoveryNotice) = job {
+		val review = engine.reviewOriginalNode(notice)
+		change { it.copy(recoveryNodeReview = review) }
+	}
+
+	fun dismissRecoveryNode() = change { it.copy(recoveryNodeReview = null) }
+
+	fun confirmRecoveryNode(review: RecoveryNodeReview) = job {
+		check(mutable.value.recoveryNodeReview == review)
+		engine.bindOriginalNode(review)
+		val notices = engine.backupNotices(review.notice.wallet)
+		change { it.copy(recoveryNodeReview = null, recoveryNotices = notices, recoveryMessage = "Original node linked. Check payment status.") }
+	}
+
+	fun checkRecipientProof(notice: RecoveryNotice, proof: String) = job {
+		engine.verifyRecipientProof(notice, proof)
+		val notices = engine.backupNotices(notice.wallet)
+		change { it.copy(recoveryNotices = notices, recoveryMessage = "Recipient payment proof verified.") }
+	}
+
+	fun reviewBackupNotice(notice: RecoveryNotice, independentlyVerified: Boolean = false) = job {
+		val message = if (notice.kind.startsWith("unassigned_")) {
+			engine.assignBackupOwner(notice)
+			"Payment assigned. Save a new backup to include this warning."
+		} else if (independentlyVerified) {
+			engine.acknowledgeUnidentifiedWarning(notice)
+			"Warning acknowledged after independent verification."
+		} else engine.checkBackupNotice(notice)
+		val notices = engine.backupNotices(notice.wallet)
+		val pending = engine.pending()
+		change { it.copy(recoveryNotices = notices, recoveryMessage = message, result = pending) }
+	}
+
 	fun prepareBackup() = job {
 		val ticket = generation
 		val backupTicket = backupGeneration
@@ -729,6 +781,8 @@ class WalletModel internal constructor(
 		val network = checkNotNull(engine.network())
 		val profiles = engine.profiles()
 		val id = engine.activeID() ?: ""
+		val recoveryNotices = engine.backupNotices(id)
+		val pending = engine.pending()
 		change {
 			it.copy(
 				hasWallet = true,
@@ -737,6 +791,7 @@ class WalletModel internal constructor(
 				network = network,
 				profiles = profiles,
 				activeID = id,
+				recoveryNotices = recoveryNotices, recoveryMessage = "", recoveryNodeReview = null,
 				hardwareBoardSourceID = null,
 				ark = null,
 				connected = false,
@@ -745,7 +800,7 @@ class WalletModel internal constructor(
 				exitStatus = null,
 				expiryHeight = null,
 				address = "",
-				result = null,
+				result = pending,
 				activity = emptyList(),
 				activityRecords = emptyList(),
 				toolsResult = null,
@@ -759,7 +814,7 @@ class WalletModel internal constructor(
 		engine.cancelSync()
 		// Keep only the encrypted export while Android's document picker is open.
 		change {
-			it.copy(phrase = "", recoveryKey = "", review = null, address = "", connected = false)
+			it.copy(phrase = "", recoveryKey = "", review = null, recoveryNodeReview = null, address = "", connected = false)
 		}
 		viewModelScope.launch { PaymentGate.run { engine.close() } }
 	}

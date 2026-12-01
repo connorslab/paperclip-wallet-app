@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal object NativeBridge {
@@ -575,6 +576,14 @@ class WalletEngine private constructor(context: Context) {
 
 	suspend fun call(op: String, fields: JSONObject = JSONObject()): JSONObject = serial {
 		openStored()
+		if (op in setOf("quote", "quote_onchain", "send", "send_onchain")) {
+			val destination = PaymentInput.normalize(fields.optString("destination"))
+			val lightning = op in setOf("quote", "send") && PortablePaymentRecovery.mayUseLightning(destination)
+			val hash = if (lightning) runCatching { BridgeInvoice(destination).hash }.getOrNull() else null
+			check(!PortablePaymentRecovery.blocksWalletPayment(restored(record), lightning, hash)) {
+				"Check the restored payment in Settings → Backup & recovery before sending again"
+			}
+		}
 		if (
 			op !in
 				listOf(
@@ -631,9 +640,17 @@ class WalletEngine private constructor(context: Context) {
 		val snapshot = invoke("backup")
 		check(snapshot.optInt("recovery_version") == 2) { "Update the wallet engine before exporting a backup" }
 		val r = record!!
+		val bridgeRecords = attributedBridgeRecords()
+		val nativeAttempt = invoke("outgoing_payment").optJSONObject("attempt")?.opt("attempt_id")
+		val legacy = pendingRecords().optJSONObject(r.getString("id"))?.takeUnless {
+			nativeAttempt is String && nativeAttempt == it.opt("attempt_id")
+		}
+		val recovery = PortablePaymentRecovery.export(snapshot.getString("app_recovery_owner"), r.getString("id"),
+			r.optJSONArray("appRecoveryRecords"), legacy, readJSON("lightning-pending"), bridgeRecords)
 		val archive =
 			JSONObject()
-				.put("version", 2)
+				.put("version", 3)
+				.put("appRecovery", recovery)
 				.put("network", r.getString("network"))
 				.put("walletID", r.getString("id"))
 				.put("createdAt", System.currentTimeMillis() / 1000.0 - 978307200)
@@ -658,8 +675,7 @@ class WalletEngine private constructor(context: Context) {
 		if(phrase.isNotEmpty()) require(invoke("seed_derive", JSONObject().put("phrase", phrase)).getString("seed") == archive.getString("seed")) { "Backup words do not match its seed" }
 		val seed = Base64.getDecoder().decode(archive.getString("seed"))
 		require(seed.size == 64) { "Invalid recovery seed" }
-		val result = invoke("verify_backup", JSONObject().put("network", archive.getString("network"))
-			.put("directory", root.absolutePath).put("database", archive.getString("recoveryState")), seed)
+		val result = verifyArchive(archive, seed)
 		check(result.getBoolean("verified")) { "Restore check did not complete" }
 		result.getBoolean("matches_current")
 	}
@@ -698,8 +714,7 @@ class WalletEngine private constructor(context: Context) {
 		}
 		// Validate the database before closing the current wallet. A rejected
 		// archive must not discard its active session or connection state.
-		invoke("verify_backup", JSONObject().put("network", network)
-			.put("directory", root.absolutePath).put("database", archive.getString("recoveryState")), seed.copyOf())
+		verifyArchive(archive, seed.copyOf())
 		val reopenPrevious = opened
 		val id = UUID.randomUUID().toString()
 		val destination = File(root, id)
@@ -714,12 +729,14 @@ class WalletEngine private constructor(context: Context) {
 				JSONObject()
 					.put("network", network)
 					.put("directory", destination.absolutePath)
-					.put("database", archive.getString("recoveryState")),
+					.put("database", archive.getString("recoveryState"))
+					.put("app_recovery", archive.optJSONObject("appRecovery")),
 				seed,
 			)
 			val next = JSONObject().put("network", network).put("id", id)
 				.put("seed", archive.getString("seed")).put("phrase", phrase)
 				.put("connection", settings.json())
+				.put("appRecoveryRecords", archive.optJSONObject("appRecovery")?.getJSONArray("records"))
 			// Match iOS: open the restored database before committing its profile.
 			// A failed open must never replace the persisted wallet selection.
 			record = next
@@ -750,6 +767,245 @@ class WalletEngine private constructor(context: Context) {
 		} finally { seed.fill(0) }
 	}
 
+	private fun verifyArchive(archive: JSONObject, seed: ByteArray): JSONObject {
+		val recovery = archive.optJSONObject("appRecovery")
+		val fields = JSONObject().put("network", archive.getString("network")).put("directory", root.absolutePath)
+			.put("database", archive.getString("recoveryState")).put("app_recovery", recovery)
+		val result = invoke("verify_backup", fields, seed)
+		check(result.getBoolean("verified") && (recovery == null || recovery.getString("owner") == result.getString("app_recovery_owner"))) {
+			"Backup recovery records do not belong to this wallet"
+		}
+		return result
+	}
+
+	private fun restored(profile: JSONObject?) = PortablePaymentRecovery.records(profile?.optJSONArray("appRecoveryRecords"))
+
+	private fun localRouteKey(r: JSONObject) = r.getString("kind") + "-" + r.getString("paymentHash")
+
+	private fun noticeFor(profile: JSONObject, r: JSONObject): RecoveryNotice {
+		val portable = RecoveryNotice.from(profile.getString("id"), r)
+		if (portable.endpoint.isNotEmpty() || !r.has("paymentHash")) return portable
+		val route = profile.optJSONObject("recoveryNodeRoutes")?.optJSONObject(localRouteKey(r)) ?: return portable
+		return portable.copy(endpoint = route.getString("origin"))
+	}
+
+	private fun currentReference(notice: RecoveryNotice): Pair<JSONObject, JSONObject> {
+		val profile = checkNotNull(registry().selected())
+		check(profile.getString("id") == notice.wallet) { "Wallet selection changed" }
+		val r = restored(profile).firstOrNull { noticeFor(profile, it) == notice } ?: error("This payment record changed. Reopen Backup & recovery.")
+		return profile to r
+	}
+
+	private fun configuredNode() = readJSON("lightning-connection")?.let(NodeConnection::from)
+		?: error("Connect your original node in Lightning first")
+
+	internal suspend fun reviewOriginalNode(notice: RecoveryNotice): RecoveryNodeReview = serial {
+		currentReference(notice)
+		check(notice.kind in setOf("node_payment", "bridge_receive", "bridge_send") && notice.endpoint.isEmpty())
+		RecoveryNodeReview.from(notice, configuredNode())
+	}
+
+	internal suspend fun bindOriginalNode(review: RecoveryNodeReview) = serial {
+		val (profile, r) = currentReference(review.notice)
+		val c = configuredNode()
+		check(!r.has("nodeEndpoint") && review.notice.endpoint.isEmpty() && review == RecoveryNodeReview.from(review.notice, c)) {
+			"The record or node changed. Review the original connection again."
+		}
+		check(review.notice.kind in setOf("node_payment", "bridge_send", "bridge_receive"))
+		if (PortablePaymentRecovery.safeOrigin(c.endpoint)) {
+			r.put("nodeEndpoint", c.endpoint).put("nodeImplementation", c.implementation)
+		} else {
+			val routes = profile.optJSONObject("recoveryNodeRoutes") ?: JSONObject()
+			routes.put(localRouteKey(r), JSONObject().put("digest", review.endpointDigest)
+				.put("origin", review.origin).put("implementation", c.implementation))
+			profile.put("recoveryNodeRoutes", routes)
+		}
+		saveRecord(profile)
+		if (record?.opt("id") == review.notice.wallet) record = profile
+	}
+
+	internal suspend fun verifyRecipientProof(notice: RecoveryNotice, preimage: String) = serial {
+		val (profile, r) = currentReference(notice)
+		check(r.opt("kind") == "bridge_send" && BridgeSettlement.proof(preimage.trim(), r.getString("paymentHash"))) {
+			"The recipient proof does not match this payment hash. The warning remains saved."
+		}
+		removeBackupReference(profile, r)
+	}
+
+	internal suspend fun requireClearRecovery(kinds: Set<String>, paymentHash: String? = null, outgoing: Boolean = true) = serial {
+		val profile = registry().selected()
+		val blocked = restored(profile).any { r ->
+			val previousHash = r.opt("paymentHash") as? String
+			r.opt("kind") in kinds || paymentHash != null && previousHash == paymentHash ||
+				outgoing && r.opt("kind") == "wallet_warning" && (previousHash == null || paymentHash == null)
+		}
+		check(!blocked) {
+			"Check the restored payment in Settings → Backup & recovery before sending again"
+		}
+	}
+
+	private fun bridgeOwnerKey(b: JSONObject) =
+		(if (b.optBoolean("receive")) "receive-" else "send-") + b.getString("hash")
+
+	private fun attributedBridgeRecords(): JSONArray? {
+		val bytes = vault.read("bridge-records") ?: return null
+		val bridges = try { JSONArray(String(bytes, Charsets.UTF_8)) } finally { bytes.fill(0) }
+		val owners = readJSON("bridge-recovery-owners")
+		for (b in PortablePaymentRecovery.records(bridges)) {
+			if (b.isNull("wallet")) b.put("wallet", owners?.opt(bridgeOwnerKey(b)))
+		}
+		return bridges
+	}
+
+	private fun unassignedBridgeNotice(id: String, b: JSONObject) = RecoveryNotice(id,
+		if (b.optBoolean("receive")) "unassigned_bridge_receive" else "unassigned_bridge_send",
+		b.getString("hash"), b.optString("node_endpoint").takeIf(PortablePaymentRecovery::safeOrigin).orEmpty())
+
+	internal suspend fun backupNotices(id: String): List<RecoveryNotice> = serial {
+		val profile = registry().selected()
+		check(profile?.opt("id") == id) { "Wallet selection changed" }
+		buildList {
+			for (r in restored(profile)) add(noticeFor(profile!!, r))
+			for (b in PortablePaymentRecovery.records(attributedBridgeRecords())) {
+				if (b.isNull("wallet") && PortablePaymentRecovery.unsettledBridge(b)) add(unassignedBridgeNotice(id, b))
+			}
+			val local = readJSON("lightning-pending")
+			if (local != null && local.isNull("wallet") && local.optString("state") !in setOf("succeeded", "failed"))
+				add(RecoveryNotice(id, "unassigned_node", local.getString("hash"), local.optString("endpoint").takeIf(PortablePaymentRecovery::safeOrigin).orEmpty()))
+		}
+	}
+
+	internal suspend fun assignBackupOwner(notice: RecoveryNotice) = serial {
+		check(registry().selected()?.opt("id") == notice.wallet)
+		if (notice.kind in setOf("unassigned_bridge_send", "unassigned_bridge_receive")) {
+			val b = PortablePaymentRecovery.records(attributedBridgeRecords()).singleOrNull {
+				it.isNull("wallet") && PortablePaymentRecovery.unsettledBridge(it) && unassignedBridgeNotice(notice.wallet, it) == notice
+			} ?: error("The saved Bridge payment changed. Review it again.")
+			val owners = readJSON("bridge-recovery-owners") ?: JSONObject()
+			val bytes = owners.put(bridgeOwnerKey(b), notice.wallet).toString().toByteArray()
+			try { vault.write("bridge-recovery-owners", bytes) } finally { bytes.fill(0) }
+			return@serial
+		}
+		check(notice.kind == "unassigned_node")
+		val current = checkNotNull(readJSON("lightning-pending"))
+		check(current.isNull("wallet") && current.opt("hash") == notice.reference && current.optString("endpoint").takeIf(PortablePaymentRecovery::safeOrigin).orEmpty() == notice.endpoint &&
+			current.optString("state") !in setOf("succeeded", "failed")) { "The saved payment changed. Review it again." }
+		val bytes = current.put("wallet", notice.wallet).toString().toByteArray()
+		try { vault.write("lightning-pending", bytes) } finally { bytes.fill(0) }
+	}
+
+	internal suspend fun acknowledgeUnidentifiedWarning(notice: RecoveryNotice) {
+		check(notice.kind == "wallet_warning" && notice.reference.isEmpty())
+		serial {
+			val profile = checkNotNull(registry().selected())
+			check(profile.getString("id") == notice.wallet)
+			val record = restored(profile).firstOrNull { RecoveryNotice.from(notice.wallet, it) == notice }
+				?: error("This warning has already changed")
+			check(listOf("paymentHash", "txid", "attemptID").none { record.has(it) })
+			removeBackupReference(profile, record)
+		}
+	}
+
+	private fun removeBackupReference(profile: JSONObject, reference: JSONObject) {
+		val records = restored(profile).filter { it.toString() != reference.toString() }
+		val next = JSONObject(profile.toString()).put("appRecoveryRecords", JSONArray(records))
+		if (reference.has("paymentHash") && records.none { it.opt("kind") == reference.opt("kind") && it.opt("paymentHash") == reference.opt("paymentHash") })
+			next.optJSONObject("recoveryNodeRoutes")?.remove(localRouteKey(reference))
+		saveRecord(next)
+		if (record?.opt("id") == profile.opt("id")) record = next
+	}
+
+	internal suspend fun checkBackupNotice(notice: RecoveryNotice): String {
+		val (profile, r) = serial { currentReference(notice) }
+		val hash = r.optString("paymentHash")
+		suspend fun originalNode(): LightningNode {
+			val c = serial { configuredNode() }
+			val matches = if (r.has("nodeEndpoint")) c.endpoint == r.getString("nodeEndpoint") && c.implementation == r.getString("nodeImplementation")
+			else {
+				val bound = profile.optJSONObject("recoveryNodeRoutes")?.optJSONObject(localRouteKey(r))
+				bound != null && bound.opt("digest") == RecoveryNodeReview.from(notice, c).endpointDigest && bound.opt("implementation") == c.implementation
+			}
+			check(matches) { "Reconnect the original node in Lightning before checking this payment" }
+			return LightningNode.open(appContext, c)
+		}
+		val observations = mutableListOf<String>()
+		suspend fun bridgeState(): String? {
+			if (!r.has("bridgeStatusToken")) return null
+			val quote = BridgeQuote(JSONObject().put("hash", hash).put("token", r.getString("bridgeStatusToken")))
+			val key = serial { vault.read("bridge-api-key")?.let { try { String(it, Charsets.UTF_8) } finally { it.fill(0) } } }
+			val status = try { LightningBridge(key.orEmpty()).status(quote) }
+			catch (e: kotlinx.coroutines.CancellationException) { throw e }
+			catch (_: Exception) { observations.add("Bridge status unavailable."); return null }
+			val state = status.optString("state")
+			if (state !in setOf("quoted", "offered", "funded", "paid", "paying", "settled", "failing", "aborting", "expiring", "failed", "aborted", "expired", "lost")) return null
+			if (state == "settled" && !BridgeSettlement.proof(status.optString("preimage"), hash)) {
+				observations.add("Bridge settlement proof could not be verified.")
+				return null
+			}
+			observations.add(if (state == "settled") "Bridge settlement proof verified." else "Bridge reports $state.")
+			return state
+		}
+		val outcome = when (notice.kind) {
+			"node_payment" -> NodePaymentStatus.decode(originalNode().track(hash), hash)
+			"bridge_receive" -> {
+				bridgeState()
+				val receipt = try { originalNode().recoveredReceipt(hash) }
+				catch (e: kotlinx.coroutines.CancellationException) { throw e }
+				catch (_: Exception) { observations.add("Check the original node for receipt."); null }
+				when (receipt) {
+					NodeInvoiceReceipt.PAID -> "succeeded"
+					NodeInvoiceReceipt.ENDED -> "failed"
+					else -> null
+				}
+			}
+			"bridge_send" -> {
+				val bridge = bridgeState()
+				if (bridge == "settled") "succeeded" else {
+					val funding = try {
+						if (notice.endpoint.isNotEmpty()) NodePaymentStatus.decode(originalNode().track(hash), hash)
+						else serial {
+							if (!connected || record?.opt("id") != notice.wallet) null
+							else invoke("inspect_payment_status", JSONObject().put("payment_hash", hash)).optString("state")
+						}
+					} catch (e: kotlinx.coroutines.CancellationException) { throw e }
+					catch (_: Exception) { null }
+					if (funding in setOf("succeeded", "paid")) observations.add("Funding confirmed. Recipient settlement still needs verification.")
+					if (bridge in setOf("failed", "expired", "aborted") && funding in setOf("failed", "not_sent")) "failed" else null
+				}
+			}
+			"wallet_warning" -> serial {
+				openStored()
+				check(connected && record?.opt("id") == notice.wallet) { "Connect the original wallet backend in Settings first" }
+				val attempt = invoke("outgoing_payment").optJSONObject("attempt")
+				val checked = when {
+					r.has("attemptID") && attempt?.opt("attempt_id") == r.getString("attemptID") ->
+						invoke("check_outgoing_payment").optJSONObject("attempt")?.optString("state")
+					hash.isNotEmpty() -> invoke("inspect_payment_status", JSONObject().put("payment_hash", hash)).optString("state")
+					r.has("txid") -> {
+						val txid = r.getString("txid")
+						val txs = invoke("activity").getJSONArray("onchain")
+						if (PortablePaymentRecovery.records(txs).any { it.opt("txid") == txid && it.opt("confirmed") == true }) "completed" else null
+					}
+					else -> null
+				}
+				when (PaymentStatus.from(checked.orEmpty())) {
+					PaymentStatus.COMPLETE -> "succeeded"
+					PaymentStatus.NOT_SENT -> "failed"
+					else -> null
+				}
+			}
+			else -> null
+		}
+		if (outcome !in setOf("succeeded", "failed")) return (observations + "Outcome still unknown. The warning remains saved.").joinToString(" ")
+		serial {
+			val profile = checkNotNull(registry().selected())
+			check(profile.opt("id") == notice.wallet)
+			check(restored(profile).any { it.toString() == r.toString() }) { "The recovery record changed" }
+			removeBackupReference(profile, r)
+		}
+		return if (outcome == "succeeded") "Payment confirmed." else "The original backend confirmed this payment ended without completing."
+	}
+
 	private fun pendingRecords(): JSONObject {
 		readJSON("wallet-pending")?.let {
 			return it
@@ -763,7 +1019,9 @@ class WalletEngine private constructor(context: Context) {
 	}
 
 	private fun requireRecoverySupport(archive: JSONObject) {
-		if (archive.getInt("version") >= 2) check(invoke("backup_capabilities").optInt("recovery_version") == 2) {
+		if (archive.getInt("version") < 2) return
+		val caps = invoke("backup_capabilities")
+		check(caps.optInt("recovery_version") == 2 && (archive.getInt("version") < 3 || caps.optInt("app_recovery_version") == 1)) {
 			"Update the wallet engine before restoring this backup"
 		}
 	}
@@ -777,6 +1035,8 @@ class WalletEngine private constructor(context: Context) {
 
 	private fun pendingFor(id: String): JSONObject? {
 		val all = pendingRecords()
+		val warning = restored(registry().entries().firstOrNull { it.opt("id") == id }).firstOrNull { it.opt("kind") == "wallet_warning" }
+		if (warning != null) return PortablePaymentRecovery.legacy(warning)
 		if (!all.has(id)) return null
 		val saved = all.get(id)
 		check(saved is JSONObject) { "Saved payment status could not be read. Verify the payment outcome before trying again." }
@@ -794,11 +1054,23 @@ class WalletEngine private constructor(context: Context) {
 		return PendingPaymentRecovery.select(legacy, native)
 	}
 
-	suspend fun checkPending(): JSONObject? = serial {
+	suspend fun checkPending(): JSONObject? {
+		val notice = serial {
+			val profile = registry().selected()
+			restored(profile).firstOrNull { it.opt("kind") == "wallet_warning" }?.let { RecoveryNotice.from(profile!!.getString("id"), it) }
+		}
+		if (notice != null) {
+			if (notice.reference.isNotEmpty()) checkBackupNotice(notice)
+			return pending()
+		}
+		return serial { checkLocalPending() }
+	}
+
+	private fun checkLocalPending(): JSONObject? {
 		openStored()
 		check(connected) { "Connect your chain backend in Settings first" }
-		val id = registry().selected()?.getString("id") ?: return@serial null
-		val previous = recoveredPending(pendingFor(id)) ?: return@serial null
+		val id = registry().selected()?.getString("id") ?: return null
+		val previous = recoveredPending(pendingFor(id)) ?: return null
 		val next = if (previous.optString("attempt_id").isNotEmpty()) {
 			val saved = invoke("outgoing_payment").optJSONObject("attempt")
 			check(saved?.optString("attempt_id") == previous.getString("attempt_id")) {
@@ -807,13 +1079,13 @@ class WalletEngine private constructor(context: Context) {
 			invoke("check_outgoing_payment").optJSONObject("attempt") ?: previous
 		} else {
 			val hash = previous.optString("payment_hash")
-			if (hash.isEmpty()) return@serial previous
-			val result = invoke("check_payment", JSONObject().put("payment_hash", hash))
+			if (hash.isEmpty()) return previous
+			val result = invoke("inspect_payment_status", JSONObject().put("payment_hash", hash))
 			JSONObject(previous.toString()).put("state", result.getString("state"))
 		}
 		val all = pendingRecords().put(id, next)
 		vault.write("wallet-pending", all.toString().toByteArray())
-		next
+		return next
 	}
 
 	suspend fun close() = serial {

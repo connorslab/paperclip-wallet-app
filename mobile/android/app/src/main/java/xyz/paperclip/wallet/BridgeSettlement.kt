@@ -53,7 +53,7 @@ internal object BridgeSettlement {
 		return BridgeObservation(next, issues.joinToString(" "))
 	}
 
-	private fun proof(preimage: String, hash: String): Boolean {
+	fun proof(preimage: String, hash: String): Boolean {
 		if (!preimage.matches(Regex("[0-9a-fA-F]{64}"))) return false
 		val bytes = preimage.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 		return try {
