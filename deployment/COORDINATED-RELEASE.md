@@ -12,7 +12,15 @@ sections identify the builds tested on each platform. Do not reuse an uploaded
 build number, rewrite an existing release tag, or replace a published binary in
 place.
 
+## Mobile fidelity bond hotfix, December 1, 2026
+
+[iOS 0.2.0 (83) on TestFlight](https://testflight.apple.com/join/GJNNFBEj) and the [signed Android 0.2.0 (7) APK](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.3) recognize confirmed ordinary outputs at pairing and refresh. Users can choose eligible outputs from a funded jar, including one below the maker minimum, and review the fixed bond amount, fee and unlock date before submitting. Existing pairings work with the December 1 server releases.
+
+An isolated Knots regtest funded two jars before issuing a new phone grant. The packaged host prepared a bond using the selected coins, returned the same review on retrieval and discarded it without broadcasting. iOS passed 141 Swift tests and three native UI checks. Android passed 127 JVM tests and all 16 Jars and pairing device checks. Android 15 and 16 upgraded build 6 to the signed build 7 in place and cold-launched the wallet. On Android 16 the upgrade retained an app-private test file and the existing camera grant.
+
 ## Public beta distribution, December 1, 2026
+
+The table records the original six-platform rollout. The mobile hotfix above supersedes iOS build 82 and Android build 6.
 
 | Platform | Verified public distribution |
 | --- | --- |
