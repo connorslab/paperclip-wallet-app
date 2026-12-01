@@ -22,6 +22,11 @@ env:
 
 jobs:
   verify:
+    # GitHub requires repository write access to read an unpublished draft.
+    # This job performs only GET requests and has no package-write token.
+    permissions:
+      contents: write
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -34,14 +39,17 @@ jobs:
           test "$GITHUB_REPOSITORY" = connorslab/paperclip-wallet-app
           test "$GITHUB_REF_NAME" = codex/promote-server-beta-2
           api="repos/$GITHUB_REPOSITORY"
+          echo "Checking the completed native build"
           gh api "$api/actions/runs/$INPUT_RUN" > run.json
           jq -e '.conclusion == "success" and .head_sha == "981c78998c13874dfd21c19580180e228207e11c" and .name == "Beta wallet images"' run.json >/dev/null
           gh api "$api/actions/runs/$INPUT_RUN/artifacts" > native.json
           mkdir native
           for arch in amd64 arm64; do
             id=$(jq -er --arg name "umbrel-test-images-$arch" '[.artifacts[]|select(.name==$name and (.expired|not))]|if length==1 then .[0].id else error("Expected one native artifact") end' native.json)
+            echo "Reading the $arch native build artifact"
             gh api "$api/actions/artifacts/$id/zip" > "native/$arch.zip"
           done
+          echo "Reading the internal draft asset"
           gh api "$api/releases/$STAGING_RELEASE_ID" > staging.json
           jq -e '.draft and .tag_name == "staging-server-oci-v0.10.0-beta.2"' staging.json >/dev/null
           id=$(jq -er --arg name "$STAGING_ASSET" --arg digest "sha256:$STAGING_SHA256" '[.assets[]|select(.name==$name and .digest==$digest and .state=="uploaded")]|if length==1 then .[0].id else error("No matching staged OCI archive") end' staging.json)
