@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 
+from minimum_os import minimum_macos
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tor_runtime import copy_runtime as copy_tor_runtime
 
@@ -93,7 +95,7 @@ def build(binary, python, output, jam_python=None, helpers=None, tor_runtime=Non
                 'CFBundleName':app_name, 'CFBundleDisplayName':app_name,
                 'CFBundleExecutable':'PaperclipLauncher', 'CFBundleIdentifier':'org.paperclip.wallet.desktop' if release_version else 'org.paperclip.wallet.desktop.preview',
                 'CFBundlePackageType':'APPL', 'CFBundleVersion':'1', 'CFBundleShortVersionString':release_version or '0.0.0',
-                'LSMinimumSystemVersion':'13.0', 'NSPrincipalClass':'NSApplication',
+                'LSMinimumSystemVersion':minimum_macos(contents, architecture), 'NSPrincipalClass':'NSApplication',
                 'NSHighResolutionCapable':True,
             }, file)
         subprocess.run(['codesign', '--force', '--sign', '-', str(executable / 'paperclip-walletd')], check=True)

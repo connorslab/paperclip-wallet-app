@@ -7,10 +7,13 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import tempfile
 import sys
+
+from minimum_os import minimum_macos
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tor_runtime import validate as validate_tor_runtime
@@ -27,6 +30,9 @@ def check(app):
             raise RuntimeError('This check requires bundled helpers without external interpreters.')
         executable = contents / 'MacOS/paperclip-walletd'
         provenance = json.loads((contents / 'Resources/build-info.json').read_text())
+        metadata = plistlib.loads((contents / 'Info.plist').read_bytes())
+        if metadata.get('LSMinimumSystemVersion') != minimum_macos(contents, provenance['architecture']):
+            raise RuntimeError('The advertised minimum macOS differs from the bundled runtime binaries.')
         if provenance.get('format') != 1 or provenance.get('daemon_sha256') != hashlib.sha256(executable.read_bytes()).hexdigest():
             raise RuntimeError('The packaged daemon does not match its source record.')
         if not provenance.get('helpers', {}).get('source_files'):

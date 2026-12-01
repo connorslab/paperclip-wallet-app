@@ -547,6 +547,11 @@ replacement. Installed-host and native-platform acceptance remain separate.
 For the macOS distribution build, pass `--release-version 0.2.0` to
 `macos/build_preview.py` together with `--helpers` and `--tor-runtime`. This
 sets the bundle identifier to `org.paperclip.wallet.desktop` and labels the
-launcher with the supplied version. The resulting app has an ad hoc signature
+launcher with the supplied version. The builder inspects the macOS deployment
+target of every bundled Mach-O for the packaged architecture and records the
+highest requirement in `LSMinimumSystemVersion`. This includes the frozen
+Python interpreters, native extensions, secp256k1 and Tor. The relocation test
+checks that minimum again. Record the actual macOS versions used for installation
+tests separately from the binary deployment target. The resulting app has an ad hoc signature
 for local acceptance. Developer ID signing and notarization are still required
 for distribution.
