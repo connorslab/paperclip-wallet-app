@@ -52,7 +52,7 @@ class Delegations:
                 allowed |= len(suffix) == 4 and suffix[:3] == ['address', 'timelock', 'new'] and len(suffix[3]) == 7 and '/' not in suffix[3]
                 allowed |= len(suffix) == 3 and suffix[:2] == ['paperclip', 'payments'] and len(suffix[2]) == 64 and all(c in '0123456789abcdef' for c in suffix[2])
         else:
-            allowed = method == 'POST' and path == prefix + 'maker/start'
+            allowed = method == 'POST' and path in (prefix + 'maker/start', prefix + 'paperclip/maker-capacity')
         if record['scope'] == 'jars_pay_v1':
             allowed |= method == 'GET' and path == '/api/v1/paperclip/capabilities'
             allowed |= method == 'POST' and path == prefix + 'paperclip/payments'

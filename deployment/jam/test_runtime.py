@@ -103,6 +103,93 @@ class RuntimeTest(unittest.TestCase):
             market.assert_awaited_once()
         self.backend.broadcast_transaction.assert_not_awaited()
 
+    def test_maker_capacity_uses_one_eligible_jar_and_change_after_pairing(self):
+        path = self.base.replace('/payments', '/maker-capacity')
+        body = {'txfee': '0', 'ordertype': 'sw0absoffer', 'cjfee_a': '0',
+                'cjfee_r': '0', 'minsize': '100000'}
+        self.backend.get_rescan_status.return_value = None
+        # More than the minimum in jar zero, but its independent deposits
+        # cannot be merged. Jar three holds the largest eligible pool.
+        self.wallet.utxo_cache[0].append(replace(self.coin, vout=1, value=99_000))
+        self.wallet.utxo_cache[3] = [replace(self.coin, vout=i, mixdepth=3, **terms)
+            for i, terms in enumerate([
+                {'value': 80_000}, {'value': 47_301}, {'value': 800_000, 'frozen': True},
+                {'value': 900_000, 'confirmations': 0}, {'value': 500_000, 'locktime': 1_900_000_000},
+                {'value': 700_000}], start=2)]
+        reserved = self.wallet.utxo_cache[3][-1]
+        self.assertTrue(self.wallet.reserve_coinjoin_inputs({(reserved.txid, reserved.vout)}))
+        self.prepare()
+        pairing = self.base.replace('/payments', '/pairing-session')
+        for scope in ('jars_manage_v1', 'jars_pay_v1'):
+            self.client.headers['Authorization'] = 'Bearer ' + self.token
+            token = self.client.post(pairing, json={'scope': scope}).json()['token']
+            self.client.headers['Authorization'] = 'Bearer ' + token
+            result = self.client.post(path, json=body)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json(), {'wallet': 'fixture.jmdat', 'minimum_sat': 100_000,
+                'eligible_balance_sat': 127_301, 'max_fillable_sat': 100_000,
+                'guaranteed_max_sat': 90_000, 'change_reserve_sat': 27_301, 'status': 'insufficient'})
+            self.assertEqual(self.client.post(path.replace('fixture.jmdat', 'other.jmdat'), json=body).status_code, 401)
+        # Strict inequalities at both boundaries. No additional deposit is needed
+        # to see the effect of reviewing a lower proposed minimum.
+        for minimum, expected in ((99_999, 'variable'), (90_000, 'variable'), (89_999, 'ready')):
+            self.assertEqual(self.client.post(path, json={**body, 'minsize': str(minimum)}).json()['status'], expected)
+        self.assertFalse(self.state.maker_running)
+        self.backend.broadcast_transaction.assert_not_awaited()
+
+    def test_maker_capacity_requires_live_authorization_and_complete_sync(self):
+        path = self.base.replace('/payments', '/maker-capacity')
+        body = {'txfee': '0', 'ordertype': 'sw0reloffer', 'cjfee_a': '0',
+                'cjfee_r': '0.00002', 'minsize': '27300'}
+        self.backend.get_rescan_status.return_value = None
+        for bad in ({'minsize': '27299'}, {'cjfee_r': '0'}, {'cjfee_r': '1'},
+                    {'minsize': '2100000000000001'}, {'cjfee_a': '100'}, {'txfee': '1'}):
+            self.assertEqual(self.client.post(path, json={**body, **bad}).status_code, 422)
+        self.client.headers.pop('Authorization')
+        self.assertEqual(self.client.post(path, json=body).status_code, 401)
+        self.client.headers['Authorization'] = 'Bearer ' + self.token
+        with patch.object(self.state, 'live_rescan_status', AsyncMock(return_value=(True, 0.2))):
+            self.assertEqual(self.client.post(path, json=body).status_code, 503)
+        self.wallet.sync_with_registered_bonds.assert_not_awaited()
+        self.wallet.sync_with_registered_bonds.side_effect = RuntimeError('private-fixture-detail')
+        failure = self.client.post(path, json=body)
+        self.assertEqual(failure.status_code, 503)
+        self.assertNotIn('private-fixture-detail', failure.text)
+        self.assertNotIn('eligible_balance_sat', failure.json())
+        self.wallet.sync_with_registered_bonds.side_effect = self.state._invalidate_ws_clients
+        changed = self.client.post(path, json=body)
+        self.assertEqual(changed.status_code, 409)
+        self.assertNotIn('eligible_balance_sat', changed.json())
+        self.assertFalse(self.state.maker_running)
+        self.backend.broadcast_transaction.assert_not_awaited()
+
+    def test_maker_capacity_encloses_actual_randomized_offer_terms(self):
+        from jmcore.settings import get_settings
+        from maker.config import OfferConfig
+        from maker.offers import OfferManager
+        from paperclip_jam.maker_capacity import MakerTerms, maker_capacity
+
+        current = JamAdapter(self.state, self.token, self.state.wallet_name)
+        settings = get_settings().maker.model_copy(update={'cjfee_factor': 0.5, 'size_factor': 0.1})
+        manager = OfferManager(self.wallet, settings, 'fixture')
+        for kind, absolute, relative in (('sw0absoffer', 100, '0'), ('sw0reloffer', 0, '0.00005')):
+            terms = MakerTerms(txfee='0', ordertype=kind, minsize='27300',
+                               cjfee_a=str(absolute), cjfee_r=relative)
+            cfg = OfferConfig(offer_type=kind, min_size=27300, cj_fee_absolute=absolute,
+                              cj_fee_relative=relative, tx_fee_contribution=0,
+                              cjfee_factor=settings.cjfee_factor, size_factor=settings.size_factor)
+            with patch('paperclip_jam.maker_capacity.get_settings', return_value=SimpleNamespace(maker=settings)):
+                check = asyncio.run(maker_capacity(current, terms))
+            for endpoint, expected in ((0.0, 'guaranteed_max_sat'), (1.0, 'max_fillable_sat')):
+                # Uniform bounds drive the real maker through both extremes.
+                with patch('maker.offers.secure_random.uniform', side_effect=lambda lo, hi: lo if endpoint == 0 else hi), \
+                        patch('maker.offers.secure_random.random', return_value=endpoint):
+                    fee, txfee, numeric = manager._randomize_offer_fees(cfg)
+                    actual = manager._create_single_offer(0, cfg, check['eligible_balance_sat'], 0, fee, txfee, numeric)
+                self.assertIsNotNone(actual)
+                self.assertEqual(actual.maxsize, check[expected])
+        self.backend.broadcast_transaction.assert_not_awaited()
+
     def test_pairing_identity_is_authenticated_and_survives_pending_review(self):
         target = self.base.replace('/payments', '/identity')
         expected = {'wallet': 'fixture.jmdat', 'identity': JamAdapter(self.state, self.token, 'fixture.jmdat').identity}

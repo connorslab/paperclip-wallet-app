@@ -43,7 +43,7 @@ pub struct Request {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Operation { Wallets, CreateWallet, BackupWallet, Unlock, Status, Identity, Coins, Bonds, Address, BondAddress, StartMaker, StopMaker, Payments, CheckPayment, CancelPayment, PreparePayment, CommitPayment, PaymentCapabilities, PaymentReview, Market, #[serde(skip)] PairingSession }
+enum Operation { Wallets, CreateWallet, BackupWallet, Unlock, Status, Identity, Coins, Bonds, Address, BondAddress, MakerCapacity, StartMaker, StopMaker, Payments, CheckPayment, CancelPayment, PreparePayment, CommitPayment, PaymentCapabilities, PaymentReview, Market, #[serde(skip)] PairingSession }
 
 /// Sends bind the selected mode through review and commit. A bond withdrawal
 /// binds its whole input value; the recipient receives that value less the fee.
@@ -210,11 +210,18 @@ fn wallet_path(wallet: &str) -> anyhow::Result<()> {
 }
 
 async fn upstream(client: &Client, base: &Url, segments: &[&str], token: &str, body: Option<Value>) -> anyhow::Result<Value> {
+	read_upstream(upstream_response(client, base, segments, token, body).await?).await
+}
+
+async fn upstream_response(client: &Client, base: &Url, segments: &[&str], token: &str, body: Option<Value>) -> anyhow::Result<reqwest::Response> {
 	let mut url = base.clone();
 	url.path_segments_mut().map_err(|_| anyhow::anyhow!("Invalid Jam URL"))?.pop_if_empty().extend(["api", "v1"]).extend(segments);
 	let mut request = if let Some(body) = body { client.post(url).json(&body) } else { client.get(url) };
 	if !token.is_empty() { request = request.bearer_auth(token); }
-	let mut response = request.send().await.map_err(|_| anyhow::anyhow!("Could not reach JoinBlaket. Check its status before retrying an action."))?;
+	request.send().await.map_err(|_| anyhow::anyhow!("Could not reach JoinBlaket. Check its status before retrying an action."))
+}
+
+async fn read_upstream(mut response: reqwest::Response) -> anyhow::Result<Value> {
 	ensure!(response.status().is_success(), "JoinBlaket returned HTTP {}; unlock again for 401, otherwise check status before retrying", response.status().as_u16());
 	let mut bytes = Vec::new();
 	while let Some(chunk) = response.chunk().await.map_err(|_| anyhow::anyhow!("JoinBlaket response was interrupted; check status before retrying"))? {
@@ -346,8 +353,15 @@ async fn execute_bound(input: Request, expected_identity: Option<&str>) -> anyho
 			if result["state"] == "prepared" { send_review(&result, &input.wallet, key, chrono::Utc::now().timestamp()) }
 			else { recovery_payment(&result, &input.wallet) }
 		},
-		Operation::Status => Ok(json!({"session":true,"wallet_name":input.wallet,
-			"maker_running":session["maker_running"],"coinjoin_in_process":session["coinjoin_in_process"],"rescanning":session["rescanning"]})),
+		Operation::Status => Ok(wallet_session_status(&session, &input.wallet)),
+		Operation::MakerCapacity => {
+			let terms = maker_body(&input)?;
+			let response = upstream_response(&client, &base, &["wallet", &input.wallet, "paperclip", "maker-capacity"], &input.token, Some(terms)).await?;
+			if matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
+				return Ok(json!({"status":"unsupported"}));
+			}
+			maker_capacity(&read_upstream(response).await?, &input.wallet, input.minimum_sat.context("Enter a minimum CoinJoin amount")?)
+		},
 		Operation::Market => {
 			let amount = input.comparison_sat.context("Choose a CoinJoin comparison amount")?;
 			ensure!((27_300..=2_100_000_000_000_000).contains(&amount), "Invalid comparison amount");
@@ -423,6 +437,30 @@ async fn execute_bound(input: Request, expected_identity: Option<&str>) -> anyho
 	}
 }
 
+fn wallet_session_status(session: &Value, wallet: &str) -> Value {
+	// Only the authenticated wallet session can link a maker to a public offer.
+	let nickname = session["nickname"].as_str().filter(|nick| {
+		session["maker_running"] == true && (1..=128).contains(&nick.len())
+			&& nick.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+	});
+	json!({"session":true,"wallet_name":wallet,"maker_running":session["maker_running"],
+		"coinjoin_in_process":session["coinjoin_in_process"],"rescanning":session["rescanning"],
+		"nickname":nickname,"maker_capacity_check":true})
+}
+
+fn maker_capacity(value: &Value, wallet: &str, minimum: u64) -> anyhow::Result<Value> {
+	let sats = |name: &str| value[name].as_u64().filter(|n| *n <= 2_100_000_000_000_000).context("Invalid Jam maker capacity");
+	let upper = sats("max_fillable_sat")?;
+	let lower = sats("guaranteed_max_sat")?;
+	let reserve = sats("change_reserve_sat")?;
+	let eligible = sats("eligible_balance_sat")?;
+	let status = if upper <= minimum { "insufficient" } else if lower > minimum { "ready" } else { "variable" };
+	ensure!(value["wallet"] == wallet && value["minimum_sat"] == minimum && lower <= upper && reserve == 27_301
+		&& value["status"] == status, "Jam maker capacity does not match these terms");
+	Ok(json!({"wallet":wallet,"minimum_sat":minimum,"eligible_balance_sat":eligible,"max_fillable_sat":upper,
+		"guaranteed_max_sat":lower,"change_reserve_sat":reserve,"status":status}))
+}
+
 fn payment_identifier(value: &str) -> bool {
 	value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -487,6 +525,37 @@ async fn request(State(state): State<Arc<ServerState>>, Json(input): Json<Reques
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn wallet_status_reports_only_the_running_makers_public_nickname() {
+		let mut session = json!({"maker_running":true,"nickname":"J5_Test-9","offer_list":[{"local":true}]});
+		let status = wallet_session_status(&session, "test.jmdat");
+		assert_eq!(status["nickname"], "J5_Test-9");
+		assert!(status.get("offer_list").is_none());
+		session["maker_running"] = false.into();
+		assert!(wallet_session_status(&session, "test.jmdat")["nickname"].is_null());
+		session["maker_running"] = true.into();
+		for nickname in [Value::Null, json!(""), json!("hello world"), json!("x".repeat(129))] {
+			session["nickname"] = nickname;
+			assert!(wallet_session_status(&session, "test.jmdat")["nickname"].is_null());
+		}
+	}
+
+	#[test]
+	fn capacity_uses_a_strict_minimum_and_the_expected_wallet() {
+		let cap = json!({"wallet":"test.jmdat","minimum_sat":50000,"eligible_balance_sat":77000,
+			"max_fillable_sat":50000,"guaranteed_max_sat":48000,"change_reserve_sat":27301,
+			"status":"insufficient","unrelated":"private"});
+		let result = maker_capacity(&cap, "test.jmdat", 50000).unwrap();
+		assert!(result.get("unrelated").is_none());
+		assert!(maker_capacity(&cap, "other.jmdat", 50000).is_err());
+		assert!(maker_capacity(&cap, "test.jmdat", 40000).is_err());
+		let mut updated = cap;
+		updated["max_fillable_sat"] = 52000.into();
+		assert!(maker_capacity(&updated, "test.jmdat", 50000).is_err());
+		updated["status"] = "variable".into();
+		assert!(maker_capacity(&updated, "test.jmdat", 50000).is_ok());
+	}
 	#[test]
 	fn bond_inventory_matches_shared_cases() {
 		let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../mobile/Tests/PaperclipMobileTests/Fixtures/jam-bonds.json")).unwrap();

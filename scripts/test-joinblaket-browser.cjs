@@ -25,6 +25,7 @@ for(const item of bookCases) {
   for(const width of (process.env.PAPERCLIP_TEST_WIDTH ? [Number(process.env.PAPERCLIP_TEST_WIDTH)] : [320,390,840,1280,1440])) {
    const page=await browser.newPage({viewport:{width,height:1000}}),errors=[],actions=[];
    page.setDefaultTimeout(15000);
+   let makerNick = null, capacitySupport = false, capacityStatus = 'unsupported';
    const closeTool = async () => {
     if(await page.locator('#jam-tools-dialog').evaluate(el=>el.open)) await page.locator('#jam-tool-close').click();
    };
@@ -84,7 +85,8 @@ for(const item of bookCases) {
       if(body.operation==='start_maker') return route.fulfill({status:503,json:{message:'Synthetic unknown maker outcome'}});
       if(body.operation==='wallets') value={wallets:['Sample Jars.jmdat']};
       else if(body.operation==='unlock') { assert.equal(body.bip39_passphrase,'fixture-passphrase'); value={walletname:'Sample Jars.jmdat',token:'fixture-token'}; }
-      else if(body.operation==='status') value={session:true,wallet_name:'Sample Jars.jmdat',maker_running:false,coinjoin_in_process:false,rescanning:false};
+      else if(body.operation==='status') value={session:true,wallet_name:'Sample Jars.jmdat',maker_running:makerNick !== null,nickname:makerNick,maker_capacity_check:capacitySupport,coinjoin_in_process:false,rescanning:false};
+      else if(body.operation==='maker_capacity') value=capacityStatus==='unsupported' ? {status:'unsupported'} : {status:capacityStatus,wallet:'Sample Jars.jmdat',minimum_sat:body.minimum_sat,max_fillable_sat:body.minimum_sat};
       else if(body.operation==='coins') value={jars,utxos:[{mixdepth:0,utxo:"1".repeat(64)+":0",confirmations:2,value:200000,frozen:false,locktime:null}]};
       else if(body.operation==='address') { assert(Number.isInteger(body.jar)&&body.jar>=0&&body.jar<5);received.push(body.jar);value={address:'bc1qsyntheticdisplayonly'+body.jar}; }
       else if(body.operation==='payments') value={payments:[recovery]};
@@ -181,6 +183,18 @@ for(const item of bookCases) {
    assert.equal(await page.locator('.jam-book-offer td:first-child').first().textContent(),'J5Synthetic0');
    await page.locator('#jam-tools-dialog').evaluate(el=>el.scrollTop=0);
    if(process.env.SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,`jam-market-${width}.png`),animations:'disabled'});
+   makerNick='J5Synthetic11';
+   await page.locator('#jam-market-refresh').click();
+   await page.locator('#jam-book-own').filter({hasText:'is listed'}).waitFor();
+   await page.locator('#jam-book-search').fill('J5Synthetic0');
+   await page.locator('#jam-book-eligible').check();
+   await page.locator('#jam-book-find-own').click();
+   assert.match(await page.locator('#jam-book-offers tbody').textContent(),/J5Synthetic11 · Your offer/);
+   makerNick='j5Synthetic11';
+   await page.locator('#jam-market-refresh').click();
+   await page.locator('#jam-book-own').filter({hasText:'No matching offer from'}).waitFor();
+   assert(await page.locator('#jam-book-find-own').isHidden());
+   makerNick=null;
    await page.locator('#jam-market-amount').fill('200000');
    assert.match(await page.locator('#jam-market-summary').textContent(),/Refresh to compare/);
    await page.locator('#jam-market-refresh').click();
@@ -425,7 +439,13 @@ for(const item of bookCases) {
    assert(await page.locator('#jam-maker').isDisabled(),'Failed refresh invalidates earlier readiness');
    assert.match(await page.locator('#jam-maker-checklist').textContent(),/Needed: Refresh wallet status/);
    failStatus=false;await closeTool();await page.locator('#jam-refresh').click();await page.waitForFunction(()=>!document.querySelector('#jam-maker').disabled);
+   capacitySupport=true; capacityStatus='insufficient';
+   await page.locator('#jam-refresh').click();
    await openTool('settings');
+   await page.locator('#jam-maker').click();
+   await page.locator('#jam-status').filter({hasText:'minimum must be lower'}).waitFor();
+   assert(!actions.includes('start_maker'));
+   capacityStatus='unsupported';
    await page.locator('#jam-maker').click();
    await page.getByRole('button',{name:'Confirm',exact:true}).click();
    await page.waitForFunction(()=>document.querySelector('#jam-status').textContent.includes('Synthetic'));

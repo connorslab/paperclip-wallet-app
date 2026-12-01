@@ -471,13 +471,43 @@
   function feeLabel(values) {
     return values.relative_fee ? PaperclipMakerReadiness.percentages[PaperclipMakerReadiness.rates.indexOf(values.relative_fee)] + '% of the CoinJoin amount' : amount(values.fee_sat) + ' per CoinJoin';
   }
-  let market = null, marketPage = 0;
+  let market = null, marketPage = 0, sessionCheckedAt = 0;
+  function currentMakerNick() {
+    const nick = session?.nickname;
+    return recentSession() && session?.maker_running === true && typeof nick === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(nick) ? nick : null;
+  }
+  function recentSession() {
+    const age = Date.now() - sessionCheckedAt;
+    return sessionCheckedAt !== 0 && age >= 0 && age <= 120000;
+  }
+  function currentBook() {
+    const age = Date.now()/1000 - market?.book_updated_at;
+    return ['fresh','empty'].includes(market?.status) && Number.isInteger(market.book_updated_at) && age >= -30 && age <= 120;
+  }
+  function renderMakerStatus() {
+    const running = session?.maker_running === true, nick = currentMakerNick();
+    const own = nick && currentBook() && Array.isArray(market.offers) ? market.offers.filter(row => row.maker === nick) : null;
+    const status = !recentSession() ? 'Refresh maker status' : running ? 'Maker process running' : 'Maker stopped';
+    $('jam-maker-status').textContent = status;
+    let detail;
+    if (!recentSession()) detail = 'Refresh to check whether your maker is running.';
+    else if (!running) detail = 'Your maker is stopped.';
+    else if (!market) detail = 'Open or refresh the order book to check your listing.';
+    else if (!currentBook()) detail = 'A current order book is needed to check your listing.';
+    else if (!nick || !Array.isArray(market.offers)) detail = 'Your host did not report enough information to identify your offer.';
+    else if (own.length) detail = 'Your maker '+nick+' is listed in this snapshot.';
+    else detail = 'No matching offer from '+nick+' among this snapshot’s supported offers. Check your maker minimum and available jar coins.';
+    if (running) $('jam-maker-next').textContent = detail;
+    $('jam-book-own').textContent = detail;
+    $('jam-book-find-own').hidden = !own?.length;
+  }
   function renderMarket() {
     const now = Math.floor(Date.now()/1000), root = $('jam-market-summary');
     root.textContent = !market ? 'Refresh to compare current offers.' : market.status === 'stale' || (market.book_updated_at !== null && now-market.book_updated_at > 120) ? 'Order book is stale. Refresh before comparing fees.' : market.status === 'empty' ? 'No verified bonded offers cover this amount. No median is available.' : market.status === 'fresh' ? 'Median maker fee: '+market.median_fee_sat+' sats for a '+amount(market.amount_sat)+' CoinJoin · '+market.maker_count+' makers. Fetched '+new Date(market.fetched_at*1000).toLocaleTimeString()+'.' : 'Order book unavailable. Your selected fee is unchanged.';
     renderOrderBook();
   }
   function renderOrderBook() {
+    renderMakerStatus();
     const root = $('jam-book-offers'); root.replaceChildren();
     $('jam-book-pagination').hidden = true;
     $('jam-book-excluded').textContent = '';
@@ -515,7 +545,8 @@
     const body=table.createTBody();
     for (const row of rows.slice(marketPage*10,marketPage*10+10)) {
       const tr=body.insertRow(); tr.className='jam-book-offer';
-      for (const value of [row.maker,Number.isSafeInteger(row.order_id)?row.order_id:'—',row.relative?'Relative':'Fixed',row.relative?(Number(row.fee)*100).toFixed(4)+'%':amount(row.fee),row.min_sat.toLocaleString(),row.max_sat.toLocaleString(),row.bond_verified && typeof row.bond_value==='string' && /^[0-9]{1,78}$/.test(row.bond_value)?BigInt(row.bond_value).toLocaleString():row.bond_verified?'Verified':'—']) tr.insertCell().textContent=value;
+      const counterparty = row.maker === currentMakerNick() ? row.maker+' · Your offer' : row.maker;
+      for (const value of [counterparty,Number.isSafeInteger(row.order_id)?row.order_id:'—',row.relative?'Relative':'Fixed',row.relative?(Number(row.fee)*100).toFixed(4)+'%':amount(row.fee),row.min_sat.toLocaleString(),row.max_sat.toLocaleString(),row.bond_verified && typeof row.bond_value==='string' && /^[0-9]{1,78}$/.test(row.bond_value)?BigInt(row.bond_value).toLocaleString():row.bond_verified?'Verified':'—']) tr.insertCell().textContent=value;
     }
     root.append(table);
     $('jam-book-pagination').hidden = rows.length === 0;
@@ -525,15 +556,31 @@
   }
   for (const id of ['jam-book-eligible','jam-book-sort']) $(id).onchange = () => { marketPage=0; renderOrderBook(); };
   $('jam-book-search').oninput = () => { marketPage=0; renderOrderBook(); };
+  $('jam-book-find-own').onclick = () => {
+    const nick = currentMakerNick();
+    if (!nick || !currentBook()) return;
+    $('jam-book-search').value = nick;
+    $('jam-book-eligible').checked = false;
+    marketPage = 0;
+    renderOrderBook();
+  };
   $('jam-book-prev').onclick = () => { marketPage=Math.max(0,marketPage-1); renderOrderBook(); $('jam-book-count').scrollIntoView({block:'center'}); };
   $('jam-book-next').onclick = () => { marketPage++; renderOrderBook(); $('jam-book-count').scrollIntoView({block:'center'}); };
   setInterval(renderMarket,15000);
   $('jam-market-refresh').onclick = () => work(async () => {
+    const ticket = generation, grant = authorization;
     let comparison = Number($('jam-market-amount').value);
     if (!/^[0-9]+$/.test($('jam-market-amount').value) || !Number.isSafeInteger(comparison) || comparison < 27300 || comparison > 2100000000000000) { comparison = 100000; $('jam-market-amount').value = String(comparison); }
     market = null; marketPage = 0; renderMarket();
     try {
-      const value = await call('market', {comparison_sat:comparison}), now = Math.floor(Date.now()/1000);
+      const [status, book] = await Promise.allSettled([call('status'), call('market', {comparison_sat:comparison})]);
+      if (ticket !== generation || grant !== authorization) return;
+      sessionCheckedAt = 0;
+      if (status.status === 'fulfilled' && status.value.session === true && status.value.wallet_name === authorization?.wallet) {
+        session = status.value; sessionCheckedAt = Date.now();
+      }
+      if (book.status !== 'fulfilled') throw book.reason;
+      const value = book.value, now = Math.floor(Date.now()/1000);
       if (value.amount_sat !== comparison || !['fresh','stale','empty','unavailable'].includes(value.status) || !Number.isInteger(value.fetched_at) || value.fetched_at < now-120 || value.fetched_at > now+30 || !Number.isInteger(value.maker_count) || value.maker_count < 0 || value.maker_count > 10000) throw new Error('Invalid market data');
       if (value.status === 'fresh') {
         if (value.maker_count === 0 || !Number.isInteger(value.book_updated_at) || value.book_updated_at < now-120 || value.book_updated_at > now+30 || typeof value.median_fee_sat !== 'string' || !/^[0-9]{1,16}(\.5)?$/.test(value.median_fee_sat) || Number(value.median_fee_sat) > 2100000000000000) throw new Error('Invalid market data');
@@ -582,7 +629,6 @@
       }
     }
     const running = session?.maker_running === true;
-    $('jam-maker-status').textContent = running ? 'Maker running' : 'Maker paused';
     $('jam-maker-fields').hidden = running; $('jam-maker').textContent = running ? 'Stop maker' : 'Review maker setup';
     const relative = $('jam-fee-mode').value === 'relative', rate = relative ? $('jam-fee').value : null;
     const rateIndex = PaperclipMakerReadiness.rates.indexOf(rate);
@@ -599,7 +645,7 @@
       const item=document.createElement('li');item.dataset.ready=String(readiness[key]);
       item.textContent=(readiness[key]?'Ready: ':'Needed: ')+(readiness[key]?complete:needed);checklist.append(item);
     }
-    $('jam-maker-next').textContent = running ? 'Your server keeps making while Paperclip is closed.' : PaperclipMakerReadiness.nextStep(readiness);
+    if (!running) $('jam-maker-next').textContent = PaperclipMakerReadiness.nextStep(readiness);
     $('jam-maker-checks').hidden = running;
     $('jam-maker-readiness').dataset.ready = String(readiness.canStart);
     $('jam-maker-checks-title').textContent = 'Setup checks · '+PaperclipMakerReadiness.completed(readiness)+' of 5';
@@ -623,12 +669,13 @@
   }
   async function refresh() {
     needsRefresh = true;
+    sessionCheckedAt = 0;
     const current = await call('status'), result = await call('coins');
     if (!Array.isArray(result.jars) || result.jars.length !== 5 || result.jars.some((jar, id) =>
       jar.id !== id || typeof jar.name !== 'string' || ['total_sat','confirmed_sat','pending_sat','frozen_sat','bond_sat'].some(field => !Number.isSafeInteger(jar[field]) || jar[field] < 0))) {
       throw new Error('JoinBlaket returned invalid jar balances. Refresh before continuing.');
     }
-    session = current; jars = result.jars; coins = Array.isArray(result.utxos) ? result.utxos : []; needsRefresh = false;
+    session = current; sessionCheckedAt = Date.now(); jars = result.jars; coins = Array.isArray(result.utxos) ? result.utxos : []; needsRefresh = false;
   }
   async function discoverWallets() {
     const identity = token, ticket = generation;
@@ -718,9 +765,22 @@
     const stopping = session?.maker_running === true, values = terms();
     const identity = token, ticket = generation, wallet = authorization?.wallet;
     if (!stopping && !values) throw new Error('Review your maker amount and fee.');
+    let capacityNote = 'Jam reserves 27,301 sats for change. Apricot deposits may count separately.';
+    if (!stopping && session?.maker_capacity_check === true) {
+      const capacity = await call('maker_capacity', values);
+      if (capacity.status !== 'unsupported') {
+        if (capacity.wallet !== wallet || capacity.minimum_sat !== values.minimum_sat ||
+            !['insufficient','variable','ready'].includes(capacity.status) || !Number.isSafeInteger(capacity.max_fillable_sat)) {
+          throw new Error('Capacity could not be checked for these maker terms.');
+        }
+        if (capacity.status === 'insufficient') throw new Error('The most one eligible jar can offer is '+amount(capacity.max_fillable_sat)+'. Your minimum must be lower.');
+        capacityNote = 'One eligible jar can offer up to '+amount(capacity.max_fillable_sat)+'.'+
+          (capacity.status === 'variable' ? ' Jam varies the advertised size. A lower minimum gives it more room.' : '');
+      }
+    }
     const review = stopping ? 'Stop the maker running on your Jam server?' :
       'Start your Jam maker? Minimum CoinJoin: ' + amount(values.minimum_sat) + '. Your fee: ' + feeLabel(values) +
-      '. Mining fee contribution: 0 sats. It uses eligible Jam jars and keeps running when Paperclip closes. This does not create a bond or transfer Paperclip funds.';
+      '. '+capacityNote+' Your server will try to publish the offer.';
     if (!await window.PaperclipReview.ask(review)) return;
     if (!authorization || wallet !== authorization.wallet || token !== identity || ticket !== generation || document.hidden || panel.hidden) return;
     needsRefresh = true;
