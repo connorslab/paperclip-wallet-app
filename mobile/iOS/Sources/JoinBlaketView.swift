@@ -680,7 +680,7 @@ struct JoinBlaketView: View {
                         LabeledContent("Bond value", value: "\(coin.value_sat.formatted()) sats")
                         Text("Unlocks \(coin.unlockDescription)").font(.caption)
                         Text(coin.outpoint).font(.caption2.monospaced()).textSelection(.enabled)
-                        Text(!coin.signable ? "This Jam wallet cannot sign for this bond. Check which wallet controls the bond key." : coin.frozen ? "Frozen in Jam" : coin.confirmations == 0 ? "Awaiting confirmation" : coin.locktime >= inventory.chain_time ? "Locked · waiting for chain time" : "Ready to withdraw").font(.caption).foregroundStyle(PaperclipTheme.muted)
+                        Text(!coin.signable ? "This Jam wallet cannot sign for this bond. Cold fidelity-bond withdrawals are not compatible with XBT SeedSigner." : coin.frozen ? "Frozen in Jam" : coin.confirmations == 0 ? "Awaiting confirmation" : coin.locktime >= inventory.chain_time ? "Locked · waiting for chain time" : "Ready to withdraw").font(.caption).foregroundStyle(PaperclipTheme.muted)
                         if coin.canWithdraw(chainTime: inventory.chain_time), let jar = model.jars.first(where: { $0.id == 0 }) {
                             Button("Review withdrawal") { sendContext = SendContext(jar: jar, withdrawal: coin) }
                                 .buttonStyle(WalletPrimaryButtonStyle()).disabled(!model.canSend || model.session?.maker_running == true)

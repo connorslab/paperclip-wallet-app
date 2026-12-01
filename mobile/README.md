@@ -165,11 +165,13 @@ Both require unified SIGHASH_ALL (0x21).
 
 The shared verifier also checks Jam's exact CLTV bond script, authenticated
 funding transaction, unlock date, nonfinal sequence and signature. Krux signing
-vectors cover dates before and after 2038. This is preparation for a withdrawal
-flow, not acceptance of hardware bonds: the pinned SeedSigner review parser
-rejects this custom P2WSH script, and Krux's complete descriptor/review workflow
-has not passed. Cold-bond registration, certificate delegation and redemption
-remain separate release gates. Never import a hardware seed into the hosted Jam
+vectors cover dates before and after 2038. Cold fidelity-bond withdrawals are
+not compatible with XBT SeedSigner. The pinned firmware rejects the bond script
+during review. Jar spends and payments funding a bond use the signer paths
+described above. Physical Krux descriptor import, review and redemption still
+require verification. The hosted Jam wallet can withdraw its own matured,
+confirmed, unfrozen bonds. Cold-bond registration and certificate delegation
+remain separate from hosted signing. Never import a hardware seed into the hosted Jam
 wallet to work around a missing signer capability. Online maker jar coins and a
 cold fidelity bond have different signing requirements.
 

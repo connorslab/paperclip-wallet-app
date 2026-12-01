@@ -145,6 +145,7 @@ struct PublicWalletImportView: View {
                     DisclosureGroup("How to export from your device", isExpanded: $help) {
                         Text("Use privkeyio’s XBT SeedSigner or Paperclip’s XBT Krux with a single-key wallet.").font(.subheadline)
                         Text("Krux: export the account public key or descriptor as plain QR or BBQr.\n\nSeedSigner: choose Specter for the account-key export.").font(.subheadline).foregroundStyle(PaperclipTheme.muted)
+                        if hardware { Text("Cold fidelity-bond withdrawals are not compatible with XBT SeedSigner.").font(.caption).foregroundStyle(PaperclipTheme.muted) }
                         Text("When paying later, you’ll scan the payment on your signer, approve it there, then scan the signed transaction back into Paperclip. Animated UR is supported for signed PSBTs.").font(.caption).foregroundStyle(PaperclipTheme.muted)
                     }
                 }

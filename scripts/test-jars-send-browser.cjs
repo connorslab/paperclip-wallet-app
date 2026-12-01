@@ -72,6 +72,7 @@ for(const item of inventories) {
    if(withdrawal) {
     await page.locator('[data-jam-tool-open="bond"]').click();await page.locator('#jam-bonds-load').click();
     const external=page.locator('#jam-bonds article').filter({hasText:'This Jam wallet cannot sign for this bond'});
+    assert.ok((await external.innerText()).includes('Cold fidelity-bond withdrawals are not compatible with XBT SeedSigner.'));
     await external.waitFor();
     assert.equal(await external.getByRole('button').count(),0);
     await page.getByRole('button',{name:'Review withdrawal',exact:true}).click();

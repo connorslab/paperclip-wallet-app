@@ -211,7 +211,7 @@ internal fun WalletPicker(s: WalletState, model: WalletModel, initialMode: Strin
 					Text(if (signerHelp) "Hide export help" else "How to export from your signer")
 				}
 				if (signerHelp) Text(
-					"Use privkeyio’s XBT SeedSigner or Paperclip’s XBT Krux with a single-key wallet.\n\nSeedSigner: choose Specter for the public account export.\n\nKrux: export the account public key or descriptor as plain QR or BBQr.",
+					"Use privkeyio’s XBT SeedSigner or Paperclip’s XBT Krux with a single-key wallet.\n\nSeedSigner: choose Specter for the public account export.\n\nKrux: export the account public key or descriptor as plain QR or BBQr.\n\nCold fidelity-bond withdrawals are not compatible with XBT SeedSigner.",
 					style = MaterialTheme.typography.bodySmall,
 				)
 			}

@@ -683,7 +683,7 @@
       const heading=document.createElement('h3'); heading.textContent=amount(coin.value_sat);
       const date=document.createElement('p'); date.textContent='Unlocks '+new Date(coin.locktime*1000).toISOString().slice(0,16).replace('T',' ')+' UTC';
       const point=document.createElement('p'); point.className='mono'; point.textContent=coin.outpoint;
-      const status=document.createElement('p'); status.textContent=!coin.signable?'This Jam wallet cannot sign for this bond. Check which wallet controls the bond key.':coin.frozen?'Frozen in Jam':coin.confirmations===0?'Awaiting confirmation':coin.locktime>=inventory.chain_time?'Locked · waiting for chain time':'Ready to withdraw';
+      const status=document.createElement('p'); status.textContent=!coin.signable?'This Jam wallet cannot sign for this bond. Cold fidelity-bond withdrawals are not compatible with XBT SeedSigner.':coin.frozen?'Frozen in Jam':coin.confirmations===0?'Awaiting confirmation':coin.locktime>=inventory.chain_time?'Locked · waiting for chain time':'Ready to withdraw';
       card.append(heading,date,point,status);
       if (PaperclipBonds.canWithdraw(coin,inventory.chain_time)) {
         const button=document.createElement('button'); button.textContent='Review withdrawal';
