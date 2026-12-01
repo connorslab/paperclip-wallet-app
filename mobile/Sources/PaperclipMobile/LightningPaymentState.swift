@@ -5,9 +5,11 @@ import CoreFoundation
 public struct PendingNodePayment: Codable, Equatable, Sendable {
     public let invoice: String
     public let hash: String
+    public var walletID: String?
     public let endpoint: String?
     public let implementation: LightningImplementation?
-    public init(invoice: String, hash: String, connection: LightningConnection) {
+    public init(invoice: String, hash: String, connection: LightningConnection, walletID: String? = nil) {
+        self.walletID = walletID
         self.invoice = invoice; self.hash = hash
         endpoint = connection.endpoint; implementation = connection.implementation
     }
@@ -24,7 +26,7 @@ public struct PendingNodePayment: Codable, Equatable, Sendable {
     public func assigningOriginalNode(_ connection: LightningConnection) throws -> Self {
         try validate(); try connection.validate()
         guard needsNodeReview else { throw ConnectionError.response }
-        return Self(invoice: invoice, hash: hash, connection: connection)
+        return Self(invoice: invoice, hash: hash, connection: connection, walletID: walletID)
     }
 }
 

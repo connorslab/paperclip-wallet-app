@@ -2,6 +2,28 @@ import XCTest
 
 /// Synthetic fixtures only: no wallet credentials, synchronization or payments.
 final class AdaptiveLayoutTests: XCTestCase {
+    func testRestoredPaymentsAppearOnWalletAndReferencedPaymentRequiresProof() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-build61-preview", "-wallet-shell-preview", "-portable-recovery-preview"]
+        app.launch()
+        let review = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Review restored payments (2)")).firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        review.tap()
+        XCTAssertTrue(app.buttons["Check status"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "I verified the outcome…")).count, 1)
+        let proof = app.buttons["Verify recipient payment proof…"]
+        XCTAssertTrue(proof.exists)
+        proof.tap()
+        XCTAssertTrue(app.alerts["Verify recipient payment proof"].waitForExistence(timeout: 5))
+        let field = app.alerts.secureTextFields.firstMatch
+        field.tap()
+        field.typeText("0000")
+        app.alerts.buttons["Verify"].tap()
+        XCTAssertTrue(app.staticTexts["The proof does not match this payment hash. The warning is still saved."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Check status"].exists)
+    }
+
     func testQRWalletCanChooseArkRecipientWithoutPreparingPayment() {
         continueAfterFailure = false
         let app = XCUIApplication()

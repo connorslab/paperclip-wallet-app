@@ -1,21 +1,6 @@
 import SwiftUI
 import PaperclipMobile
 
-struct BridgeReceiveRecord: Codable, Identifiable {
-    var id: String { target.hash }
-    let target: BridgeInvoice
-    var invoice: String { target.text }
-    let nodeEndpoint: String
-    let implementation: LightningImplementation
-    let created: Date
-    var quote: BridgeQuote?
-    var privateAPI = false
-    var bridgeState = "quoted"
-    var nodeState = "waiting"
-    var received: Bool { nodeState == "paid" }
-    var finished: Bool { received || nodeState == "ended" || ["failed", "aborted", "expired"].contains(bridgeState) }
-}
-
 @MainActor final class LightningBridgeReceiveModel: ObservableObject {
     static let shared = LightningBridgeReceiveModel()
     @Published private(set) var records: [BridgeReceiveRecord] = []
@@ -43,6 +28,13 @@ struct BridgeReceiveRecord: Codable, Identifiable {
         if let index = next.firstIndex(where: { $0.id == record.id }) { next[index] = record } else { next.append(record) }
         try WalletKeychain.save(JSONEncoder().encode(next), account: account); records = next
     }
+    func assignWallet(_ walletID: String, hash: String) throws {
+        guard !busy, !checking, var record = records.first(where: { $0.id == hash }), record.walletID == nil, record.needsRecovery else {
+            throw WalletFailure(message: "The receive request changed. Check its status again.")
+        }
+        record.walletID = walletID
+        try save(record)
+    }
     func perform(_ action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }; busy = true; error = ""
         Task { defer { busy = false }; do { try await action() } catch { self.error = error.localizedDescription } }
@@ -56,7 +48,7 @@ struct BridgeReceiveRecord: Codable, Identifiable {
         if saved.useTor { resolved.torProxy = try await EmbeddedTor.shared.proxy(for: saved.torProxy) }
         return try LightningNode(connection: resolved)
     }
-    func create(amount: UInt64) async throws {
+    func create(amount: UInt64, walletID: String?) async throws {
         guard loaded, current == nil || current?.finished == true || current?.quote == nil else {
             throw WalletFailure(message: "Finish the current receive request first.")
         }
@@ -74,11 +66,11 @@ struct BridgeReceiveRecord: Codable, Identifiable {
         do { receipt = try await client.receivedInvoice(invoice) }
         catch { throw WalletFailure(message: "The node invoice could not be checked. Allow invoice reads in your CLN rune or LND macaroon, then try again.") }
         guard receipt.state == .waiting else { throw BridgeError.invalidInvoice }
-        try save(BridgeReceiveRecord(target: invoice, nodeEndpoint: saved.endpoint,
+        try save(BridgeReceiveRecord(target: invoice, walletID: walletID, nodeEndpoint: saved.endpoint,
             implementation: saved.implementation, created: Date()))
     }
-    func makeQuote(_ record: BridgeReceiveRecord) async throws {
-        guard current?.id == record.id, current?.quote == nil else { throw BridgeError.invalidQuote }
+    func makeQuote(_ record: BridgeReceiveRecord, walletID: String) async throws {
+        guard current?.id == record.id, current?.quote == nil, record.walletID == nil || record.walletID == walletID else { throw BridgeError.invalidQuote }
         try record.target.validateTarget(direction: .receiveXBT)
         let connection = try connection()
         guard connection.endpoint == record.nodeEndpoint, connection.implementation == record.implementation else {
@@ -93,7 +85,7 @@ struct BridgeReceiveRecord: Codable, Identifiable {
         let quote = try await api.quote(record.target, direction: .receiveXBT)
         _ = try quote.validate(target: record.target, direction: .receiveXBT)
         guard current?.id == record.id, current?.quote == nil else { throw BridgeError.invalidQuote }
-        var updated = current!; updated.quote = quote; updated.privateAPI = privateAPI
+        var updated = current!; updated.walletID = walletID; updated.quote = quote; updated.privateAPI = privateAPI
         // Persist before exposing the shareable invoice.
         try save(updated)
     }

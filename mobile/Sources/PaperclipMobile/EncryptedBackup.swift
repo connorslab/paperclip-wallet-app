@@ -13,8 +13,9 @@ public struct RecoveryArchive: Codable, Sendable, Equatable {
     public let seed: Data
     public let recoveryState: Data
     public let seedPhrase: String?
+    public let appRecovery: AppPaymentRecovery?
     private enum CodingKeys: String, CodingKey {
-        case version, network, walletID, createdAt, seed, recoveryState, seedPhrase
+        case version, network, walletID, createdAt, seed, recoveryState, seedPhrase, appRecovery
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -32,14 +33,18 @@ public struct RecoveryArchive: Codable, Sendable, Equatable {
         seed = try data(.seed)
         recoveryState = try data(.recoveryState)
         seedPhrase = try values.decodeIfPresent(String.self, forKey: .seedPhrase)
+        appRecovery = try values.decodeIfPresent(AppPaymentRecovery.self, forKey: .appRecovery)
+        guard version >= 3 || !values.contains(.appRecovery) else { throw BackupError.invalidArchive }
         try validate()
     }
-    public init(network: String, walletID: String, createdAt: Date, seed: Data, recoveryState: Data, seedPhrase: String? = nil) {
-        self.version = 2; self.network = network; self.walletID = walletID
+    public init(network: String, walletID: String, createdAt: Date, seed: Data, recoveryState: Data, seedPhrase: String? = nil, appRecovery: AppPaymentRecovery? = nil) {
+        self.appRecovery = appRecovery
+        self.version = appRecovery == nil ? 2 : 3; self.network = network; self.walletID = walletID
         self.createdAt = createdAt; self.seed = seed; self.recoveryState = recoveryState; self.seedPhrase = seedPhrase
     }
     public func validate() throws {
-        guard [1, 2].contains(version), ["xbt-mainnet", "xbt-regtest"].contains(network),
+        try appRecovery?.validate()
+        guard [1, 2, 3].contains(version), (version == 3) == (appRecovery != nil), ["xbt-mainnet", "xbt-regtest"].contains(network),
               !walletID.isEmpty, walletID.utf8.count <= 128,
               createdAt.timeIntervalSinceReferenceDate.isFinite,
               seed.count == 64, !recoveryState.isEmpty,

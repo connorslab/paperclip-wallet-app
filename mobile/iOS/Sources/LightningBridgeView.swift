@@ -248,7 +248,7 @@ struct LightningBridgeView: View {
             if chosen == .ark && !arkAvailable { throw WalletFailure(message: "Select an Ark-enabled mainnet wallet.") }
             let result = try await model.client().quote(target)
             try reviewSession.check(ticket)
-            guard parsed == target, source == chosen, chosen != .ark || walletID == store.walletID else { throw BridgeError.invalidQuote }
+            guard parsed == target, source == chosen, walletID == store.walletID else { throw BridgeError.invalidQuote }
             try model.record(target: target, quote: result, source: chosen, store: store)
             newPayment = false; reviewedTotal = nil
         }
@@ -300,6 +300,8 @@ struct LightningBridgeView: View {
     private func pay() {
         guard let record = current, let total = reviewedTotal, let ticket = fundingTicket, reviewedQuote == record.quote, !record.submitted else { return }
         run {
+            let owner = store.walletID
+            try await store.engine.guardRestoredPayment(hash: record.id, profileID: owner)
             try reviewSession.check(ticket)
             _ = try record.quote.validate(target: BridgeInvoice(record.target))
             guard let reviewedAt, (0..<50).contains(Date().timeIntervalSince(reviewedAt)) else { reviewedTotal = nil; throw BridgeError.expired }
@@ -310,7 +312,7 @@ struct LightningBridgeView: View {
                 guard held?.id == record.walletID else { await store.engine.releaseMaintenanceWallet(); throw BridgeError.invalidQuote }
                 do {
                     try reviewSession.check(ticket)
-                    try model.beginSubmission(record)
+                    try model.beginSubmission(record, walletID: owner)
                 }
                 catch { await store.engine.releaseMaintenanceWallet(); throw error }
                 store.busy = true
@@ -334,9 +336,9 @@ struct LightningBridgeView: View {
                 try reviewSession.check(ticket)
                 guard decoded == review else { throw BridgeError.invalidQuote }
                 // Journal the attempt before either the node request or a possible timeout.
-                try model.beginSubmission(record, connection: connection)
+                try model.beginSubmission(record, walletID: owner, connection: connection)
                 fundingTicket = nil
-                do { try payments.record(PendingNodePayment(invoice: record.quote.hold_invoice, hash: record.id, connection: connection)) }
+                do { try payments.record(PendingNodePayment(invoice: record.quote.hold_invoice, hash: record.id, connection: connection, walletID: owner)) }
                 catch { try model.update(record.id) { $0.submitted = false; $0.fundingState = "not_sent" }; throw error }
                 payments.useNode(node, connection: connection); reviewedTotal = nil
                 do {

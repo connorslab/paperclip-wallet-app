@@ -1,28 +1,6 @@
 import SwiftUI
 import PaperclipMobile
 
-struct BridgePaymentRecord: Codable, Identifiable {
-    enum Source: String, Codable, CaseIterable { case ark, node
-        var title: String { self == .ark ? "Ark balance · Beta" : "Lightning node" }
-    }
-    var id: String { quote.hash }
-    let target: String
-    let quote: BridgeQuote
-    let source: Source
-    let walletID: String?
-    let walletName: String
-    let privateAPI: Bool
-    let created: Date
-    var nodeEndpoint: String?
-    var nodeImplementation: String?
-    var submitted = false
-    var fundingState = "not_sent"
-    var bridgeState = "quoted"
-    var verifiedSettlement = false
-    var preimage: String?
-    var canStartAnother: Bool { verifiedSettlement || !submitted || (fundingState == "failed" && ["failed", "aborted", "expired"].contains(bridgeState)) }
-}
-
 @MainActor final class LightningBridgeModel: ObservableObject {
     static let shared = LightningBridgeModel()
     let reviewSession = PaymentReviewSession()
@@ -62,12 +40,12 @@ struct BridgePaymentRecord: Codable, Identifiable {
         edit(&next[index]); try save(next)
     }
     // Main-actor check and durable write happen together, before any payment request.
-    func beginSubmission(_ record: BridgePaymentRecord, connection: LightningConnection? = nil) throws {
+    func beginSubmission(_ record: BridgePaymentRecord, walletID: String, connection: LightningConnection? = nil) throws {
         guard let latest = current, latest.id == record.id, latest.quote == record.quote,
-              !latest.submitted else { throw WalletFailure(message: "This quote changed or already has a payment attempt. Check its status.") }
+              latest.walletID == nil || latest.walletID == walletID, !latest.submitted else { throw WalletFailure(message: "This quote changed or already has a payment attempt. Check its status.") }
         _ = try latest.quote.validate(target: BridgeInvoice(latest.target))
         try update(record.id) {
-            $0.submitted = true; $0.fundingState = "pending"
+            $0.walletID = walletID; $0.submitted = true; $0.fundingState = "pending"
             $0.nodeEndpoint = connection?.endpoint
             $0.nodeImplementation = connection?.implementation.rawValue
         }
@@ -79,7 +57,7 @@ struct BridgePaymentRecord: Codable, Identifiable {
         }
         _ = try quote.validate(target: target)
         let record = BridgePaymentRecord(target: target.text, quote: quote, source: source,
-            walletID: source == .ark ? store.walletID : nil,
+            walletID: store.selectedProfile?.id,
             walletName: source == .ark ? store.selectedProfile?.name ?? "Ark wallet" : "Connected XBT node",
             privateAPI: hasPrivateKey, created: Date())
         var next = records.filter { $0.id != target.hash }; next.append(record); try save(next)

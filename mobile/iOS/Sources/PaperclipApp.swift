@@ -121,6 +121,7 @@ struct DashboardView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                RestoredPaymentSection().id(store.walletID)
                 WalletColumns(spacing: 14) {
                 WalletCard(inset: 18, spacing: 14) {
                     HStack(alignment: .top, spacing: 8) {
@@ -262,6 +263,7 @@ struct DashboardView: View {
                     Button { Task { await XBTPrice.shared.refresh(force: true) }; store.run { try await store.synchronize() } } label: { Image(systemName: "arrow.clockwise") }.disabled(store.busy).accessibilityLabel("Synchronize wallet")
                 }
             }
+            .task(id: store.walletID) { await store.loadRestoredPaymentReferences() }
             .refreshable { store.run { try await store.synchronize() }; await XBTPrice.shared.refresh(force: true) }
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: store.onchain)
             .sheet(isPresented: $sending) { NavigationStack { WalletSendView() } }

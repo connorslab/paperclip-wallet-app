@@ -257,7 +257,8 @@ actor NativeWallet: WalletEngine, WalletBackupEngine {
                     attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
                 var protection = URLResourceValues(); protection.isExcludedFromBackup = true
                 try parent.setResourceValues(protection)
-                _ = try await call(["op": "restore", "network": network, "directory": directory.path, "database": archive.recoveryState.base64EncodedString()], seed: key.seed)
+                _ = try await call(backupRequest("restore", archive: archive, path: directory.path), seed: key.seed)
+                if let app = archive.appRecovery { try writeRestoredReferences(app) }
             }
             let id = try await openStorage(create: archive == nil)
             try saveCatalog(next)
@@ -534,6 +535,7 @@ actor NativeWallet: WalletEngine, WalletBackupEngine {
         else { try await ensureConnected() }
         try Task.checkCancellation()
         var input = fields; input["op"] = op
+        if op == "send" || op == "send_onchain" { try guardWalletSend(destination: fields["destination"] as? String ?? "", onchain: op == "send_onchain") }
         if op == "sync_onchain" {
             syncID += 1
             let id = syncID
@@ -571,11 +573,13 @@ actor NativeWallet: WalletEngine, WalletBackupEngine {
     }
     func quote(destination: String, amount: UInt64, onchain: Bool = false) async throws -> [String: Any] {
         try beginOperation(); defer { operations -= 1 }
+        try guardWalletSend(destination: destination, onchain: onchain)
         try await ensureConnected()
         return try await call(["op": onchain ? "quote_onchain" : "quote", "destination": destination, "amount_sat": amount])
     }
     func send(destination: String, amount: UInt64, total: UInt64, onchain: Bool = false) async throws -> [String: Any] {
         try beginOperation(); defer { operations -= 1 }
+        try guardWalletSend(destination: destination, onchain: onchain)
         return try await call(["op": onchain ? "send_onchain" : "send", "destination": destination, "amount_sat": amount, "total_sat": total])
     }
     func outgoingPayment(check: Bool = false) async throws -> [String: Any]? {
@@ -583,14 +587,164 @@ actor NativeWallet: WalletEngine, WalletBackupEngine {
         if check { try await ensureConnected() } else { _ = try await open() }
         return try await call(["op": check ? "check_outgoing_payment" : "outgoing_payment"])["attempt"] as? [String: Any]
     }
+    // The sidecar lives inside the protected wallet directory so profile installation,
+    // rollback and removal commit the imported references with their owning profile.
+    private var restoredFile: URL { directory.appendingPathComponent("app-payment-recovery.json") }
+    private func restoredBundle() throws -> AppPaymentRecovery? {
+        do {
+            let data = try Data(contentsOf: restoredFile)
+            let recovery = try JSONDecoder().decode(AppPaymentRecovery.self, from: data)
+            try recovery.validate()
+            return recovery
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { return nil }
+    }
+    private func writeRestoredReferences(_ recovery: AppPaymentRecovery) throws {
+        try recovery.validate()
+        var unique = recovery
+        var seen = Set<AppPaymentReference>()
+        unique.records = recovery.records.filter { seen.insert($0).inserted }
+        try JSONEncoder().encode(unique).write(to: restoredFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+    func restoredPaymentReferences(profileID: String) throws -> [AppPaymentReference] {
+        guard !transitioning, try loadedCatalog().selected?.id == profileID else { throw WalletCatalogError.invalidProfile }
+        return try restoredBundle()?.records ?? []
+    }
+    func guardRestoredPayment(hash: String?, profileID: String) throws {
+        let records = try restoredPaymentReferences(profileID: profileID)
+        guard !records.contains(where: { record in
+            if record.kind == .walletWarning { return true }
+            guard record.kind != .bridgeReceive else { return false }
+            return hash == nil || record.paymentHash == hash?.lowercased()
+        }) else {
+            throw WalletFailure(message: "Check the restored payment in Wallet → Payment recovery before sending again.")
+        }
+    }
+    private func guardWalletSend(destination: String, onchain: Bool) throws {
+        guard let id = try loadedCatalog().selected?.id else { throw WalletCatalogError.invalidProfile }
+        let records = try restoredPaymentReferences(profileID: id)
+        guard !AppPaymentRecovery.blocksWalletSend(records, destination: destination, onchain: onchain) else {
+            throw WalletFailure(message: "Check the restored payment in Wallet → Payment recovery before sending again.")
+        }
+    }
+    func inspectRestoredBridgeFunding(hash: String, profileID: String) async throws -> RecoveredPaymentEvidence.Outcome? {
+        try beginOperation(); defer { operations -= 1 }
+        guard try restoredPaymentReferences(profileID: profileID).contains(where: { $0.kind == .bridgeSend && $0.paymentHash == hash }) else {
+            throw WalletCatalogError.invalidProfile
+        }
+        let observation = try await operation("inspect_payment_status", fields: ["payment_hash": hash])
+        return observation["state"] as? String == "paid" ? .succeeded : nil
+    }
+    func checkRestoredWalletWarning(_ reference: AppPaymentReference, profileID: String) async throws -> RecoveredPaymentEvidence.Outcome? {
+        try beginOperation(); defer { operations -= 1 }
+        guard reference.kind == .walletWarning,
+              try restoredPaymentReferences(profileID: profileID).contains(reference) else { throw WalletCatalogError.invalidProfile }
+        func matches(_ attempt: [String: Any]) -> Bool {
+            if let id = reference.attemptID, attempt["attempt_id"] as? String != id { return false }
+            if let hash = reference.paymentHash, attempt["payment_hash"] as? String != hash { return false }
+            if let id = reference.txid {
+                let candidates = [attempt["txid"] as? String, attempt["confirmed_txid"] as? String].compactMap { $0 }
+                    + (attempt["replacement_txids"] as? [String] ?? [])
+                if !candidates.contains(id) { return false }
+            }
+            return reference.attemptID != nil || reference.paymentHash != nil || reference.txid != nil
+        }
+        if let attempt = try await outgoingPayment(), matches(attempt),
+           let observation = try await outgoingPayment(check: true), matches(observation) {
+            switch observation["state"] as? String {
+            case "completed", "paid": return .succeeded
+            case "not_sent": return .failed
+            default: break
+            }
+        }
+        if let hash = reference.paymentHash {
+            let observation = try await operation("inspect_payment_status", fields: ["payment_hash": hash])
+            if observation["state"] as? String == "paid" { return .succeeded }
+        }
+        if let txid = reference.txid, let rows = try await activity()["onchain"] as? [[String: Any]],
+           let tx = rows.first(where: { $0["txid"] as? String == txid }) {
+            return tx["confirmed"] as? Bool == true ? .succeeded : nil
+        }
+        return nil
+    }
+    func bindRestoredNode(_ reference: AppPaymentReference, profileID: String, connection: LightningConnection) throws {
+        guard try restoredPaymentReferences(profileID: profileID).contains(reference),
+              var recovery = try restoredBundle(), let index = recovery.records.firstIndex(of: reference),
+              let data = try WalletKeychain.read("lightning-connection-v1"),
+              try JSONDecoder().decode(LightningConnection.self, from: data) == connection else { throw WalletCatalogError.invalidProfile }
+        recovery.records[index] = try reference.bindingOriginalNode(connection)
+        try writeRestoredReferences(recovery)
+    }
+    func acknowledgeRestoredReference(_ reference: AppPaymentReference, profileID: String) throws {
+        guard reference.needsIndependentReview else { throw BackupError.invalidArchive }
+        try removeRestoredReference(reference, profileID: profileID)
+    }
+    func finishRestoredCheck(_ reference: AppPaymentReference, profileID: String, evidence: RecoveredPaymentEvidence) throws {
+        guard evidence.outcome(for: reference.kind) != nil else { throw BackupError.invalidArchive }
+        try removeRestoredReference(reference, profileID: profileID)
+    }
+    private func removeRestoredReference(_ reference: AppPaymentReference, profileID: String) throws {
+        guard !transitioning, try loadedCatalog().selected?.id == profileID,
+              var recovery = try restoredBundle(), recovery.records.contains(reference) else { throw WalletCatalogError.invalidProfile }
+        recovery.records.removeAll { $0 == reference }
+        try writeRestoredReferences(recovery)
+    }
+    private func backupRequest(_ op: String, archive: RecoveryArchive, path: String) throws -> [String: Any] {
+        var request: [String: Any] = ["op": op, "network": archive.network, "directory": path,
+            "database": archive.recoveryState.base64EncodedString()]
+        if let recovery = archive.appRecovery {
+            request["app_recovery"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(recovery))
+        }
+        return request
+    }
+    private func exportReferences(profileID: String, owner: String) throws -> AppPaymentRecovery {
+        let previous = try restoredBundle()
+        guard previous == nil || previous?.owner == owner else { throw BackupError.invalidArchive }
+        var records = previous?.records ?? []
+        func append(_ reference: AppPaymentReference) throws {
+            try reference.validate()
+            if !records.contains(reference) { records.append(reference) }
+        }
+        func nodeReference(_ kind: AppPaymentReference.Kind, hash: String, endpoint: String?, implementation: LightningImplementation?, token: String? = nil) -> AppPaymentReference {
+            let hasOrigin = implementation != nil && endpoint.map(AppPaymentReference.isNodeOrigin) == true
+            return AppPaymentReference(kind: kind, paymentHash: hash.lowercased(), nodeEndpoint: hasOrigin ? endpoint : nil,
+                nodeImplementation: hasOrigin ? implementation : nil, bridgeStatusToken: token?.lowercased())
+        }
+        if let data = try WalletKeychain.read("lightning-pending-v1"), !data.isEmpty {
+            let pending = try JSONDecoder().decode(PendingNodePayment.self, from: data)
+            if pending.walletID == profileID {
+                try pending.validate()
+                try append(nodeReference(.nodePayment, hash: pending.hash, endpoint: pending.endpoint, implementation: pending.implementation))
+            }
+        }
+        if let data = try WalletKeychain.read("lightning-bridge-payments-v1"), !data.isEmpty {
+            for record in try JSONDecoder().decode([BridgePaymentRecord].self, from: data)
+            where record.walletID == profileID && record.submitted && !record.canStartAnother {
+                try append(nodeReference(.bridgeSend, hash: record.id, endpoint: record.nodeEndpoint,
+                    implementation: record.nodeImplementation.flatMap(LightningImplementation.init(rawValue:)), token: record.quote.token))
+            }
+        }
+        if let data = try WalletKeychain.read("lightning-bridge-receives-v1"), !data.isEmpty {
+            for record in try JSONDecoder().decode([BridgeReceiveRecord].self, from: data)
+            where record.walletID == profileID && record.needsRecovery {
+                if let quote = record.quote {
+                    try append(nodeReference(.bridgeReceive, hash: record.id, endpoint: record.nodeEndpoint, implementation: record.implementation, token: quote.token))
+                }
+            }
+        }
+        let recovery = AppPaymentRecovery(owner: owner, records: records)
+        try recovery.validate()
+        return recovery
+    }
     func exportRecoveryArchive() async throws -> RecoveryArchive {
         try beginOperation(); defer { operations -= 1 }
         _ = try await open()
         let result = try await call(["op": "backup"])
         guard result["recovery_version"] as? Int == 2,
               let encoded = result["database"] as? String, let database = Data(base64Encoded: encoded),
+              let owner = result["app_recovery_owner"] as? String, let profileID = try loadedCatalog().selected?.id,
               let saved = try record() else { throw BackupError.invalidArchive }
-        return RecoveryArchive(network: network, walletID: fingerprint, createdAt: Date(), seed: saved.seed, recoveryState: database, seedPhrase: saved.phrase)
+        let recovery = try exportReferences(profileID: profileID, owner: owner)
+        return RecoveryArchive(network: network, walletID: fingerprint, createdAt: Date(), seed: saved.seed, recoveryState: database, seedPhrase: saved.phrase, appRecovery: recovery)
     }
     func verifyRecoveryArchive(_ archive: RecoveryArchive) async throws -> Bool {
         try beginOperation(); defer { operations -= 1 }
@@ -601,8 +755,7 @@ actor NativeWallet: WalletEngine, WalletBackupEngine {
             let result = try await call(["op":"seed_derive", "phrase":phrase], seed: Data(repeating: 0, count: 64))
             guard result["seed"] as? String == archive.seed.base64EncodedString() else { throw BackupError.invalidArchive }
         }
-        let result = try await call(["op":"verify_backup", "network":archive.network,
-            "directory":FileManager.default.temporaryDirectory.path, "database":archive.recoveryState.base64EncodedString()], seed: archive.seed)
+        let result = try await call(backupRequest("verify_backup", archive: archive, path: FileManager.default.temporaryDirectory.path), seed: archive.seed)
         guard result["verified"] as? Bool == true else { throw BackupError.invalidArchive }
         return result["matches_current"] as? Bool == true
     }
@@ -618,8 +771,8 @@ actor NativeWallet: WalletEngine, WalletBackupEngine {
         }
         // Reject damaged recovery data before profile installation closes the
         // current wallet. The validator leaves its active session untouched.
-        _ = try await call(["op":"verify_backup", "network":archive.network,
-            "directory":FileManager.default.temporaryDirectory.path, "database":archive.recoveryState.base64EncodedString()], seed: archive.seed)
+        let verified = try await call(backupRequest("verify_backup", archive: archive, path: FileManager.default.temporaryDirectory.path), seed: archive.seed)
+        guard verified["verified"] as? Bool == true else { throw BackupError.invalidArchive }
         provisioning = false
         _ = try await installProfile(WalletProfile(name: "Restored wallet", kind: .hot, network: archive.network),
             key: KeyRecord(seed: archive.seed, phrase: archive.seedPhrase, network: archive.network), archive: archive)
@@ -627,7 +780,7 @@ actor NativeWallet: WalletEngine, WalletBackupEngine {
     private func requireRecoverySupport(_ archive: RecoveryArchive) async throws {
         if archive.version >= 2 {
             let support = try await call(["op": "backup_capabilities"], seed: Data(repeating: 0, count: 64))
-            guard support["recovery_version"] as? Int == 2 else { throw BackupError.unsupportedFormat }
+            guard support["recovery_version"] as? Int == 2, archive.version < 3 || support["app_recovery_version"] as? Int == 1 else { throw BackupError.unsupportedFormat }
         }
     }
 }

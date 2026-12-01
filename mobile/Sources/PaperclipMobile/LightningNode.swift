@@ -241,6 +241,23 @@ public actor LightningNode {
         guard let invoice = result[cln ? "bolt11" : "payment_request"] as? String else { throw ConnectionError.response }
         return invoice
     }
+    public func recoveredInvoice(hash: String) async throws -> LightningInvoiceReceipt {
+        guard AppPaymentReference.isHex(hash, count: 64) else { throw ConnectionError.response }
+        let cln = connection.implementation == .cln
+        let result = try await request(cln ? "v1/listinvoices" : "v1/invoice/\(hash)",
+            body: cln ? ["payment_hash": hash] : nil)
+        let encoded: String?
+        if cln {
+            let matches = (result["invoices"] as? [[String: Any]])?.filter { ($0["payment_hash"] as? String)?.lowercased() == hash }
+            guard matches?.count == 1 else { throw ConnectionError.response }
+            encoded = matches?.first?["bolt11"] as? String
+        } else { encoded = result["payment_request"] as? String }
+        guard let encoded else { throw ConnectionError.response }
+        let original = try BridgeInvoice(encoded)
+        guard original.hash == hash else { throw ConnectionError.response }
+        return try LightningInvoiceReceipt.decode(JSONSerialization.data(withJSONObject: result),
+            implementation: connection.implementation, invoice: original)
+    }
     public func receivedInvoice(_ invoice: BridgeInvoice) async throws -> LightningInvoiceReceipt {
         let cln = connection.implementation == .cln
         let result = try await request(cln ? "v1/listinvoices" : "v1/invoice/\(invoice.hash)",

@@ -6,6 +6,7 @@ struct LightningView: View {
         _payInvoice = State(initialValue: initialPayment ?? "")
         _page = State(initialValue: initialPayment == nil ? nil : .pay)
     }
+    @EnvironmentObject private var store: WalletStore
     @AppStorage("displayUnit") private var unit: BitcoinUnit = .sats
     @Environment(\.scenePhase) private var scene
     @State private var busy = false
@@ -41,6 +42,7 @@ struct LightningView: View {
     @State private var resolvedInvoice: String?
     @State private var reviewedPayment: LightningPaymentReview?
     @State private var reviewDescription = ""
+    @State private var reviewedOwner: String?
     @State private var reviewedHash: String?
     @State private var reviewAmount = ""
     @State private var confirming = false
@@ -209,6 +211,7 @@ struct LightningView: View {
                 if request.hasPrefix("lno1") { payOffer = true }
                 else if request.hasPrefix("lni1") || PaymentInput.isBolt11(request) { payOffer = false }
             }
+            .onChange(of: store.walletID) { _, _ in reviewedOwner = nil; reviewedHash = nil; reviewedPayment = nil; resolvedInvoice = nil }
             .onChange(of: payOffer) { _, _ in reviewedHash = nil; resolvedInvoice = nil }
             .onChange(of: offerAmount) { _, _ in reviewedHash = nil; resolvedInvoice = nil }
             .onChange(of: maximumFee) { _, _ in reviewedHash = nil }
@@ -514,6 +517,7 @@ struct LightningView: View {
         }
     }
     private func review() {
+        let owner = store.walletID
         let request = PaymentInput.normalized(payInvoice), feeText = maximumFee, selectedUnit = unit, chosenAmount = offerAmount
         let isOffer = payOffer || request.lowercased().hasPrefix("lno1")
         run {
@@ -551,7 +555,8 @@ struct LightningView: View {
                 reviewDescription = fields["offer_description"] as? String ?? (fields["offer"] as? [String: Any])?["description"] as? String ?? fields["description"] as? String ?? ""
                 let millis = review.millisatoshis
                 reviewAmount = "\(unit.display(millis / 1000))\(millis % 1000 == 0 ? "" : " + \(millis % 1000) msat")"
-                resolvedInvoice = invoice; reviewedPayment = review; reviewedHash = review.hash
+                guard owner == store.walletID else { throw WalletFailure(message: "Wallet changed. Review the payment again.") }
+                resolvedInvoice = invoice; reviewedPayment = review; reviewedHash = review.hash; reviewedOwner = owner
             } catch { status = error.localizedDescription }
         }
     }
@@ -562,7 +567,10 @@ struct LightningView: View {
             // Revalidate expiry and bind the saved attempt to the exact reviewed invoice.
             let current = try LightningPaymentReview.decode(await client.decode(invoice), implementation: connection.implementation)
             guard current == reviewedPayment else { throw WalletFailure(message: "Invoice changed or expired. Review again.") }
-            let attempt = PendingNodePayment(invoice: invoice, hash: hash, connection: connection)
+            guard let owner = reviewedOwner, owner == store.walletID else { throw WalletFailure(message: "Wallet changed. Review the payment again.") }
+            try await store.engine.guardRestoredPayment(hash: hash, profileID: owner)
+            guard store.walletID == owner else { throw WalletFailure(message: "Wallet changed. Review the payment again.") }
+            let attempt = PendingNodePayment(invoice: invoice, hash: hash, connection: connection, walletID: owner)
             try payments.record(attempt)
             reviewedHash = nil
             do {

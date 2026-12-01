@@ -2,6 +2,7 @@ import SwiftUI
 import PaperclipMobile
 
 struct LightningBridgeReceiveView: View {
+    @EnvironmentObject private var store: WalletStore
     @AppStorage("displayUnit") private var unit: BitcoinUnit = .sats
     @ObservedObject private var model = LightningBridgeReceiveModel.shared
     @State private var amount = ""
@@ -104,7 +105,7 @@ struct LightningBridgeReceiveView: View {
                     USDValue(sats: nil, equivalentSats: BridgeDirection.receiveXBT.xbtEquivalentSats(spamcoinSats: Double(estimate.estimate_sat), rate: estimate.rate))
                     Text("Review the final Spamcoin (BTC) amount and fees before sharing the invoice.").font(.caption).foregroundStyle(PaperclipTheme.muted)
                     Button("Get Spamcoin (BTC) invoice") {
-                        model.perform { try await model.makeQuote(record); showingInvoice = false }
+                        model.perform { try await model.makeQuote(record, walletID: store.walletID); showingInvoice = false }
                     }.buttonStyle(WalletPrimaryButtonStyle())
                 } else {
                     Button("Check conversion") { check(record) }.buttonStyle(WalletPrimaryButtonStyle())
@@ -149,7 +150,7 @@ struct LightningBridgeReceiveView: View {
             guard info.open else { throw BridgeError.unavailable("The receive bridge is temporarily unavailable.") }
             if let min = info.min_sat, Double(sats) < min { throw BridgeError.unavailable("Increase the XBT amount to the current bridge minimum.") }
             if let max = info.max_sat, Double(sats) > max { throw BridgeError.unavailable("Reduce the XBT amount to the current bridge maximum.") }
-            try await model.create(amount: sats)
+            try await model.create(amount: sats, walletID: store.selectedProfile?.id)
             newRequest = false; estimate = nil; showingInvoice = false
             if let record = model.current { try await loadEstimate(record) }
         }

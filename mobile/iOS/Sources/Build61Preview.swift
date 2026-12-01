@@ -68,6 +68,12 @@ struct Build61Preview: View {
             store.loaded = true; store.hasWallet = true
             store.selectedProfile = WalletProfile(id: "preview", name: "Everyday wallet", kind: .hot, network: "xbt-mainnet")
             if let profile = store.selectedProfile { store.profiles = [profile] }
+            if ProcessInfo.processInfo.arguments.contains("-portable-recovery-preview") {
+                store.restoredPaymentReferences = [
+                    AppPaymentReference(kind: .walletWarning),
+                    AppPaymentReference(kind: .bridgeSend, paymentHash: String(repeating: "a", count: 64))
+                ]
+            }
             if ProcessInfo.processInfo.arguments.contains("-own-transfer-preview") {
                 store.profiles.append(WalletProfile(id: "preview-cold", name: "My Krux savings", kind: .hardware, network: "xbt-mainnet"))
             }

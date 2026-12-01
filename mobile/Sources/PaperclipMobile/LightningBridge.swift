@@ -162,8 +162,11 @@ public actor LightningBridge {
         return try await request("quote", body: body)
     }
     public func status(_ quote: BridgeQuote) async throws -> BridgeSwapStatus {
-        guard quote.hash.count == 64, quote.hash.allSatisfy(\.isHexDigit), quote.token.count == 32, quote.token.allSatisfy(\.isHexDigit) else { throw BridgeError.invalidQuote }
-        return try await request("swap/\(quote.hash)?t=\(quote.token)")
+        try await status(hash: quote.hash, token: quote.token)
+    }
+    public func status(hash: String, token: String) async throws -> BridgeSwapStatus {
+        guard AppPaymentReference.isHex(hash.lowercased(), count: 64), AppPaymentReference.isHex(token.lowercased(), count: 32) else { throw BridgeError.invalidQuote }
+        return try await request("swap/\(hash)?t=\(token)")
     }
     private static func message(_ code: String, wait: Int?) -> String {
         switch code {

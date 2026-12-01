@@ -4,11 +4,19 @@ import PaperclipMobile
 /// Public synthetic regtest archives only, in the isolated native test host.
 final class BackupInteropTests: XCTestCase {
     func testArchiveInstallationPreservesExistingProfileAndRejectsDuplicate() async throws {
+        try await checkInstall(fixtureName: "android-v2-regtest.pcbackup")
+    }
+
+    func testPortableV3RestoresReferencesWithoutSubmittingOrChangingOtherWallet() async throws {
+        try await checkInstall(fixtureName: "portable-v3-regtest.pcbackup")
+    }
+
+    private func checkInstall(fixtureName: String) async throws {
         let bundle = Bundle(for: Self.self)
         let fixtureURL = try XCTUnwrap(bundle.url(forResource: "native-v2-regtest.json", withExtension: nil, subdirectory: "NativeBackupFixtures"))
         let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixtureURL)) as? [String: Any])
         let key = try XCTUnwrap(fixture["publicRecoveryKey"] as? String)
-        let archiveURL = try XCTUnwrap(bundle.url(forResource: "android-v2-regtest.pcbackup", withExtension: nil, subdirectory: "NativeBackupFixtures"))
+        let archiveURL = try XCTUnwrap(bundle.url(forResource: fixtureName, withExtension: nil, subdirectory: "NativeBackupFixtures"))
         let archive = try EncryptedBackup.open(Data(contentsOf: archiveURL), recoveryKey: key)
         let wallet = NativeWallet()
         let savedCatalog = try WalletKeychain.read("wallet-catalog-v1")
@@ -44,6 +52,15 @@ final class BackupInteropTests: XCTestCase {
         let priorAddresses = try await wallet.onchainAddresses(start: 0)
         XCTAssertTrue(priorAddresses.entries.contains { $0["address"] as? String == originalAddress })
 
+        if let records = archive.appRecovery {
+            let wrongOwner = AppPaymentRecovery(owner: String(repeating: "f", count: 64), records: records.records)
+            let invalid = RecoveryArchive(network: archive.network, walletID: archive.walletID, createdAt: archive.createdAt,
+                seed: archive.seed, recoveryState: archive.recoveryState, appRecovery: wrongOwner)
+            do { try await wallet.restoreIntoEmptyWallet(invalid); XCTFail("Unbound payment references installed") }
+            catch { XCTAssertTrue(error is WalletFailure) }
+            let selected = try await wallet.selectedProfile()
+            XCTAssertEqual(selected?.id, original.id)
+        }
         try await wallet.restoreIntoEmptyWallet(archive)
         let selected = try await wallet.selectedProfile()
         let restored = try XCTUnwrap(selected)
@@ -51,6 +68,52 @@ final class BackupInteropTests: XCTestCase {
         XCTAssertNotEqual(restored.id, original.id)
         let restoredCount = try await wallet.profiles().count
         XCTAssertEqual(restoredCount, count + 1)
+        if let app = archive.appRecovery {
+            let refs = try await NativeWallet().restoredPaymentReferences(profileID: restored.id)
+            XCTAssertEqual(refs, app.records)
+            XCTAssertEqual(Set(refs.map { $0.kind.rawValue }), ["wallet_warning", "bridge_send", "bridge_receive", "node_payment"])
+            XCTAssertEqual(refs.count, 4)
+            do { try await wallet.guardRestoredPayment(hash: nil, profileID: restored.id); XCTFail("Unreviewed wallet warning allowed spending") }
+            catch { XCTAssertTrue(error is WalletFailure) }
+            let exported = try await wallet.exportRecoveryArchive()
+            XCTAssertEqual(exported.version, 3)
+            XCTAssertEqual(exported.appRecovery, app)
+            let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("backup-fixtures")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try EncryptedBackup.seal(exported, recoveryKey: key).write(to: directory.appendingPathComponent("ios-v3-regtest.pcbackup"), options: .atomic)
+            // Exercise device-local journal projection through the real export path.
+            // This simulator host has its own Keychain. Preserve any pre-existing record.
+            let account = "lightning-pending-v1"
+            let prior = try WalletKeychain.read(account)
+            defer {
+                if let prior { try? WalletKeychain.save(prior, account: account) }
+                else { try? WalletKeychain.delete(account) }
+            }
+            var connection = LightningConnection()
+            connection.endpoint = "https://node.example:3010"; connection.implementation = .cln
+            let hash = String(repeating: "d", count: 64)
+            var owned = PendingNodePayment(invoice: "test-invoice-omitted-from-backup", hash: hash, connection: connection, walletID: original.id)
+            try WalletKeychain.save(JSONEncoder().encode(owned), account: account)
+            let unrelated = try await wallet.exportRecoveryArchive()
+            XCTAssertEqual(unrelated.appRecovery, app)
+            owned.walletID = restored.id
+            try WalletKeychain.save(JSONEncoder().encode(owned), account: account)
+            let scoped = try await wallet.exportRecoveryArchive()
+            let nodeRecord = try XCTUnwrap(scoped.appRecovery?.records.first(where: { $0.paymentHash == hash }))
+            XCTAssertEqual(nodeRecord.nodeEndpoint, connection.endpoint)
+            XCTAssertEqual(nodeRecord.nodeImplementation, .cln)
+            XCTAssertFalse(String(decoding: try JSONEncoder().encode(scoped.appRecovery), as: UTF8.self).contains(owned.invoice))
+            let warning = try XCTUnwrap(refs.first(where: { $0.kind == .walletWarning }))
+            try await wallet.acknowledgeRestoredReference(warning, profileID: restored.id)
+            let outgoing = try XCTUnwrap(refs.first(where: { $0.kind == .bridgeSend }))
+            do { try await wallet.acknowledgeRestoredReference(outgoing, profileID: restored.id); XCTFail("Referenced attempt dismissed without evidence") }
+            catch { XCTAssertTrue(error is BackupError) }
+            do { try await wallet.finishRestoredCheck(outgoing, profileID: restored.id, evidence: RecoveredPaymentEvidence()); XCTFail("Unknown Bridge payment cleared") }
+            catch { XCTAssertTrue(error is BackupError) }
+            do { try await wallet.guardRestoredPayment(hash: outgoing.paymentHash, profileID: restored.id); XCTFail("Restored bridge payment allowed replay") }
+            catch { XCTAssertTrue(error is WalletFailure) }
+            try await wallet.guardRestoredPayment(hash: String(repeating: "e", count: 64), profileID: restored.id)
+        }
         let pending = try await wallet.outgoingPayment()
         XCTAssertEqual(pending?["attempt_id"] as? String, fixture["attemptID"] as? String)
         XCTAssertEqual(pending?["state"] as? String, "unknown")
@@ -65,6 +128,8 @@ final class BackupInteropTests: XCTestCase {
         let persistedSelection = try await NativeWallet().selectedProfile()
         XCTAssertEqual(persistedSelection?.id, restored.id)
         try await wallet.activate(original.id)
+        let otherReferences = try await wallet.restoredPaymentReferences(profileID: original.id)
+        XCTAssertTrue(otherReferences.isEmpty)
         let originalAddresses = try await wallet.onchainAddresses(start: 0)
         XCTAssertTrue(originalAddresses.entries.contains { $0["address"] as? String == originalAddress })
         try await wallet.activate(restored.id)

@@ -1,6 +1,45 @@
 import SwiftUI
 import PaperclipMobile
 
+struct BridgePaymentRecord: Codable, Identifiable {
+    enum Source: String, Codable, CaseIterable { case ark, node
+        var title: String { self == .ark ? "Ark balance · Beta" : "Lightning node" }
+    }
+    var id: String { quote.hash }
+    let target: String
+    let quote: BridgeQuote
+    let source: Source
+    var walletID: String?
+    let walletName: String
+    let privateAPI: Bool
+    let created: Date
+    var nodeEndpoint: String?
+    var nodeImplementation: String?
+    var submitted = false
+    var fundingState = "not_sent"
+    var bridgeState = "quoted"
+    var verifiedSettlement = false
+    var preimage: String?
+    var canStartAnother: Bool { verifiedSettlement || !submitted || (fundingState == "failed" && ["failed", "aborted", "expired"].contains(bridgeState)) }
+}
+
+struct BridgeReceiveRecord: Codable, Identifiable {
+    var id: String { target.hash }
+    let target: BridgeInvoice
+    var invoice: String { target.text }
+    var walletID: String?
+    let nodeEndpoint: String
+    let implementation: LightningImplementation
+    let created: Date
+    var quote: BridgeQuote?
+    var privateAPI = false
+    var bridgeState = "quoted"
+    var nodeState = "waiting"
+    var received: Bool { nodeState == "paid" }
+    var needsRecovery: Bool { quote != nil && nodeState != "paid" && nodeState != "ended" }
+    var finished: Bool { received || nodeState == "ended" || ["failed", "aborted", "expired"].contains(bridgeState) }
+}
+
 // App-wide, read-only reconciliation. Only the explicit payment action may call pay.
 @MainActor final class LightningPaymentMonitor: ObservableObject {
     static let shared = LightningPaymentMonitor()
@@ -42,6 +81,13 @@ import PaperclipMobile
     private func stillCurrent(_ attempt: PendingNodePayment, connection: LightningConnection) throws -> Bool {
         guard pending == attempt, try storedAttempt() == attempt else { return false }
         return try savedConnection() == connection
+    }
+    func assignWallet(_ walletID: String, hash: String) throws {
+        guard !checking, !submitting, var attempt = pending, attempt.hash == hash, attempt.walletID == nil,
+              try storedAttempt() == attempt else { throw WalletFailure(message: "The node payment changed. Check its status again.") }
+        attempt.walletID = walletID
+        try WalletKeychain.save(JSONEncoder().encode(attempt), account: pendingAccount)
+        pending = attempt
     }
     func assignOriginalNode(_ reviewed: PendingNodePayment, connection: LightningConnection) throws {
         let stored = try storedAttempt()

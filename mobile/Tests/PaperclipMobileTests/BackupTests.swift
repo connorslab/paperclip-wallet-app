@@ -21,6 +21,56 @@ final class BackupTests: XCTestCase {
         var old = original; old.removeValue(forKey: "seedPhrase")
         XCTAssertEqual(try JSONDecoder().decode(RecoveryArchive.self, from: JSONSerialization.data(withJSONObject: old)), expected)
     }
+    func testPortableRecordsRejectUnknownFieldsMalformedReferencesAndCredentialURLs() throws {
+        let owner = String(repeating: "a", count: 64)
+        let valid: [String: Any] = ["kind": "bridge_send", "paymentHash": owner,
+            "bridgeStatusToken": String(repeating: "b", count: 32), "nodeImplementation": "cln", "nodeEndpoint": "https://node.example:456/"]
+        func decode(_ record: [String: Any], metadata: [String: Any] = [:]) throws -> AppPaymentRecovery {
+            var envelope: [String: Any] = ["version": 1, "owner": owner, "records": [record]]
+            envelope.merge(metadata) { _, new in new }
+            return try JSONDecoder().decode(AppPaymentRecovery.self, from: JSONSerialization.data(withJSONObject: envelope))
+        }
+        XCTAssertEqual(try decode(valid).records.first?.kind, .bridgeSend)
+        XCTAssertThrowsError(try decode(valid, metadata: ["extra": true]))
+        for fields: [String: Any] in [["preimage": owner], ["nodeEndpoint": "https://user:pass@host"],
+                ["nodeEndpoint": "https://node.example/path"], ["nodeEndpoint": "https://node.example/?token=value"],
+                ["bridgeStatusToken": String(repeating: "B", count: 32)], ["kind": "node_payment"],
+                ["attemptID": "long reference"], ["paymentHash": "123"]] {
+            XCTAssertThrowsError(try decode(valid.merging(fields) { _, new in new }))
+        }
+        XCTAssertEqual(try decode(["kind": "wallet_warning"]).records.count, 1)
+        XCTAssertThrowsError(try decode(["kind": "node_payment"]))
+    }
+    func testOnlyTerminalEvidenceForTheOriginalLegResolvesRecoveredPayments() {
+        var evidence = RecoveredPaymentEvidence()
+        evidence.node = .succeeded
+        XCTAssertEqual(evidence.outcome(for: .nodePayment), .succeeded)
+        XCTAssertNil(evidence.outcome(for: .bridgeSend))
+        XCTAssertNil(evidence.outcome(for: .bridgeReceive))
+        evidence.bridgeFailed = true
+        XCTAssertNil(evidence.outcome(for: .bridgeSend))
+        evidence.node = .failed
+        XCTAssertEqual(evidence.outcome(for: .bridgeSend), .failed)
+        XCTAssertNil(evidence.outcome(for: .bridgeReceive))
+        evidence.verifiedBridgeSettlement = true
+        XCTAssertEqual(evidence.outcome(for: .bridgeSend), .succeeded)
+        XCTAssertNil(evidence.outcome(for: .bridgeReceive))
+        evidence.received = .succeeded
+        XCTAssertEqual(evidence.outcome(for: .bridgeReceive), .succeeded)
+    }
+
+    func testRestoredOutgoingGuardsIndirectLightningRequests() {
+        let reference = AppPaymentReference(kind: .bridgeSend, paymentHash: String(repeating: "a", count: 64))
+        for input in ["lightning:lnurl1test", "LnURLp://node.example", "name@example.org", "LNO1test",
+                      "bitcoin:address?req-lno=test", "bitcoin:?lightning=lnbc", "bitcoin:address?%6Cightning=test"] {
+            XCTAssertTrue(AppPaymentRecovery.blocksWalletSend([reference], destination: input, onchain: false))
+        }
+        XCTAssertFalse(AppPaymentRecovery.blocksWalletSend([reference], destination: "tark1address", onchain: false))
+        XCTAssertFalse(AppPaymentRecovery.blocksWalletSend([reference], destination: "bitcoin:address?amount=1&label=coffee", onchain: false))
+        XCTAssertFalse(AppPaymentRecovery.blocksWalletSend([reference], destination: "bitcoin:address?lightning=test", onchain: true))
+        XCTAssertFalse(AppPaymentRecovery.blocksWalletSend([AppPaymentReference(kind: .bridgeReceive)], destination: "lno1test", onchain: false))
+        XCTAssertTrue(AppPaymentRecovery.blocksWalletSend([AppPaymentReference(kind: .walletWarning)], destination: "address", onchain: true))
+    }
     func testExportCannotExceedImportLimit() throws {
         // Preserve the device allocation guard as well as the wire limit.
         let large = RecoveryArchive(network: "xbt-regtest", walletID: "fixture", createdAt: Date(),

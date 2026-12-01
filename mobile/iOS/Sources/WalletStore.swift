@@ -69,11 +69,25 @@ import LocalAuthentication
         } catch { if identity == walletID { chainReachable = false; chainChecked = nil } }
     }
     @Published var activity: [ActivityItem] = []
+    @Published var restoredPaymentReferences: [AppPaymentReference] = []
+    @Published var recoveryReadFailed = false
+    func loadRestoredPaymentReferences() async {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-build61-preview") { return }
+        #endif
+        guard let owner = selectedProfile?.id else { return }
+        do {
+            let current = try await engine.restoredPaymentReferences(profileID: owner)
+            guard owner == walletID, !Task.isCancelled else { return }
+            restoredPaymentReferences = current; recoveryReadFailed = false
+        } catch { if owner == walletID, !Task.isCancelled { recoveryReadFailed = true } }
+    }
     let engine = NativeWallet.shared
     func load() async {
         do {
             let profile = try await engine.selectedProfile()
             if selectedProfile?.id != profile?.id {
+                restoredPaymentReferences = []; recoveryReadFailed = false
                 onchain = nil; onchainConfirmed = nil; onchainPending = nil; onchainImmature = nil; ark = nil; pending = nil; activity = []; observed = nil
                 chainChecked = nil; chainReachable = false; lastChainAttempt = nil; message = ""
             }

@@ -3,6 +3,22 @@ import PaperclipMobile
 
 /// The native test host has a separate Keychain access group and no funded wallet.
 final class NodePaymentRecoveryTests: XCTestCase {
+    func testBridgeFailureRetainsPortableReceiveUntilOriginalNodeHasFinalReceipt() throws {
+        // Public BIP321 parser example. Only journal classification is exercised.
+        let invoice = try BridgeInvoice("lnbc20m1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygshp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqfp4qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q9qrsgq9vlvyj8cqvq6ggvpwd53jncp9nwc47xlrsnenq2zp70fq83qlgesn4u3uyf4tesfkkwwfg3qs54qe426hp3tz7z6sweqdjg05axsrjqp9yrrwc")
+        let wire: [String: Any] = ["hold_invoice": invoice.text, "hash": invoice.hash, "sat": 1,
+            "pay_sat": 1, "rate": 1, "spread": 0, "expires_at": 1, "token": String(repeating: "a", count: 32)]
+        let quote = try JSONDecoder().decode(BridgeQuote.self, from: JSONSerialization.data(withJSONObject: wire))
+        var record = BridgeReceiveRecord(target: invoice, nodeEndpoint: "https://node.example", implementation: .cln, created: Date(), quote: quote)
+        for state in ["expired", "failed", "aborted"] {
+            record.bridgeState = state
+            XCTAssertTrue(record.finished)
+            XCTAssertTrue(record.needsRecovery)
+        }
+        record.nodeState = "paid"; XCTAssertFalse(record.needsRecovery)
+        record.nodeState = "ended"; XCTAssertFalse(record.needsRecovery)
+    }
+
     private let pendingKey = "lightning-pending-v1"
     private let connectionKey = "lightning-connection-v1"
     private func connection() -> LightningConnection {
