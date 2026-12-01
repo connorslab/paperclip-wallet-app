@@ -1,6 +1,10 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -75,9 +79,77 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(services['app_proxy']['environment']['APP_HOST'], 'paperclip-wallet_wallet_1')
             self.assertEqual(services['app_proxy']['environment']['PROXY_AUTH_WHITELIST'], '/api/v1/paired-jars/request')
             self.assertNotIn('PROXY_AUTH_ADD', services['app_proxy']['environment'])
-            self.assertEqual(json.loads((out / 'umbrel-app.yml').read_text())['dependencies'], ['bitcoin'])
+            manifest = json.loads((out / 'umbrel-app.yml').read_text())
+            self.assertEqual(manifest['dependencies'], ['blake2b-bitcoin-knots'])
+            self.assertEqual(manifest['version'], '0.10.1')
             for volume in ('data', 'jam', 'jam-rpc', 'jam-public'):
                 self.assertTrue((out / volume).is_dir())
+
+    def test_rendered_umbrel_services_use_only_their_declared_provider(self):
+        compose = ['docker-compose'] if shutil.which('docker-compose') else ['docker', 'compose']
+        if not shutil.which(compose[0]):
+            self.skipTest('Docker Compose is required to render the package')
+        # No engine, registry, real provider or credentials needed for config.
+        image = 'example.invalid/paperclip:test@sha256:' + 'a' * 64
+        with tempfile.TemporaryDirectory() as directory:
+            for dependency, prefix, suffix in [('blake2b-bitcoin-knots', 'APP_BLAKE2B', 'RPC_HOST'),
+                                              ('bitcoin', 'APP_BITCOIN', 'NODE_IP')]:
+                out = Path(directory) / dependency
+                packaging.package('umbrel', image, out, jam_image=image, umbrel_node_app=dependency)
+                self.assertEqual(json.loads((out / 'umbrel-app.yml').read_text())['dependencies'], [dependency])
+                # Umbrel supplies the app_proxy image in its base Compose file.
+                base = out / 'base.json'
+                base.write_text(json.dumps({'services': {'app_proxy': {'image': image}}}))
+                cmd = compose + ['-p', 'fixture', '-f', str(base), '-f', str(out / 'docker-compose.yml'),
+                                 'config', '--format', 'json']
+                host = 'blake2b-bitcoin-knots_node_1'
+                exports = {f'{prefix}_{suffix}': host, f'{prefix}_RPC_PORT': '8332',
+                           f'{prefix}_RPC_USER': 'fixture', f'{prefix}_RPC_PASS': 'fixture-opaque-rpc'}
+                env = {'PATH': os.environ['PATH'], 'HOME': directory, 'APP_DATA_DIR': str(out),
+                       'APP_PASSWORD': 'fixture-app', 'APP_BITCOIN_NODE_IP': 'other',
+                       'APP_BLAKE2B_RPC_HOST': 'other'}
+                for missing in (None, f'{prefix}_{suffix}', f'{prefix}_RPC_PORT'):
+                    inputs = {**env, **exports}
+                    if missing:
+                        inputs.pop(missing)
+                    services = json.loads(subprocess.check_output(cmd, env=inputs))['services']
+                    wallet = services['wallet']['environment']
+                    self.assertEqual(wallet['PAPERCLIP_NODE_RPC_URL'], '' if missing else f'http://{host}:8332')
+                    if missing:
+                        continue
+                    rpc = services['jam-rpc']['environment']
+                    self.assertEqual(rpc['NODE_BITCOIN_IP'], host)
+                    self.assertEqual(rpc['NODE_BITCOIN_PORT'], '8332')
+                    self.assertEqual(wallet['PAPERCLIP_NODE_RPC_USER'], rpc['NODE_BITCOIN_USER'])
+                    self.assertEqual(wallet['PAPERCLIP_NODE_RPC_PASSWORD'], 'fixture-opaque-rpc')
+                    self.assertEqual(rpc['NODE_BITCOIN_PASS'], 'fixture-opaque-rpc')
+                    for service in ('jam', 'app_proxy'):
+                        self.assertNotIn('fixture-opaque-rpc', json.dumps(services[service]))
+
+    @unittest.skipUnless(sys.platform == 'linux' and os.geteuid() == 0, 'Linux root required for Umbrel volume ownership')
+    def test_umbrel_hook_upgrades_old_wallet_without_changing_private_contents(self):
+        image = 'example.invalid/paperclip:test@sha256:' + 'a' * 64
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / 'package'
+            packaging.package('umbrel', image, out, jam_image=image)
+            app_data = Path(directory) / 'old wallet'
+            (app_data / 'data').mkdir(parents=True)
+            saved = app_data / 'data' / 'fixture'
+            saved.write_bytes(b'existing wallet')
+            saved.chmod(0o600)
+            env = {'APP_DATA_DIR': str(app_data), 'PATH': os.environ['PATH']}
+            hook = [str(out / 'hooks/pre-start')]
+            (app_data / 'jam-public').symlink_to(app_data / 'missing')
+            self.assertNotEqual(subprocess.run(hook, env=env, capture_output=True).returncode, 0)
+            self.assertFalse((app_data / 'jam').exists())
+            (app_data / 'jam-public').unlink()
+            for _ in range(2):
+                subprocess.run(hook, env=env, check=True)
+                for name in ('data', 'jam', 'jam-rpc', 'jam-public'):
+                    st = (app_data / name).stat()
+                    self.assertEqual((st.st_uid, st.st_gid, st.st_mode & 0o777), (1000, 1000, 0o700))
+                self.assertEqual(saved.read_bytes(), b'existing wallet')
+                self.assertEqual((saved.stat().st_uid, saved.stat().st_mode & 0o777), (0, 0o600))
 
 
 if __name__ == '__main__':

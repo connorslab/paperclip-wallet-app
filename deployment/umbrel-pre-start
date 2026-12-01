@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 : "${APP_DATA_DIR:?APP_DATA_DIR is required}"
-test ! -L "${APP_DATA_DIR}/data"
-install -d -m 0700 -o 1000 -g 1000 "${APP_DATA_DIR}/data"
-# Optional bundled-Jam candidate volumes are shipped by the package generator.
-# Do not change ownership recursively inside an existing funded wallet.
-for volume in jam jam-rpc jam-public; do
-    if [ -e "${APP_DATA_DIR}/${volume}" ]; then
-        test ! -L "${APP_DATA_DIR}/${volume}"
-        install -d -m 0700 -o 1000 -g 1000 "${APP_DATA_DIR}/${volume}"
+volumes=(data jam jam-rpc jam-public)
+for volume in "${volumes[@]}"; do
+    path="${APP_DATA_DIR}/${volume}"
+    if [[ -L "$path" || ( -e "$path" && ! -d "$path" ) ]]; then
+        echo "Paperclip volume $volume must be a directory" >&2
+        exit 1
     fi
+done
+# On upgrade Umbrel replaces the app definition, not its persistent directories.
+# Set permissions on the four mount points only. Existing contents keep their modes.
+for volume in "${volumes[@]}"; do
+    install -d -m 0700 -o 1000 -g 1000 "${APP_DATA_DIR}/${volume}"
 done

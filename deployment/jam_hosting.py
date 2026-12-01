@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 
-def add_bundled_jam(directory, image, app):
+def add_bundled_jam(directory, image, app, node_app):
     if not re.fullmatch(r'[a-z0-9][a-z0-9.:/_-]*:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}', image):
         raise ValueError('Jam needs its tested, immutable multi-architecture companion image')
     directory = Path(directory)
@@ -15,10 +15,14 @@ def add_bundled_jam(directory, image, app):
     services['app_proxy']['environment']['PROXY_AUTH_WHITELIST'] = '/api/v1/paired-jars/request'
     common = {'image': image, 'user': '1000:1000', 'restart': 'unless-stopped',
         'stop_grace_period': '2m', 'security_opt': ['no-new-privileges:true'], 'cap_drop': ['ALL']}
-    node_environment = {'PYTHONUNBUFFERED': '1'}
-    for provider in ('BITCOIN', 'KNOTS_BLAKE2B', 'BITCOIN_KNOTS'):
-        for name, suffix in (('IP', 'NODE_IP'), ('PORT', 'RPC_PORT'), ('USER', 'RPC_USER'), ('PASS', 'RPC_PASS')):
-            node_environment[f'NODE_{provider}_{name}'] = '${APP_' + provider + '_' + suffix + ':-}'
+    # Umbrel sources the exports of the declared dependency. Knots BLAKE2b
+    # supplies a Compose hostname, not the IP field from the virtual bitcoin app.
+    prefix, host_key = ('APP_BLAKE2B', 'RPC_HOST') if node_app == 'blake2b-bitcoin-knots' else ('APP_BITCOIN', 'NODE_IP')
+    host_var = f'{prefix}_{host_key}'
+    host, port, user, password = ('${' + key + ':-}' for key in
+        (host_var, f'{prefix}_RPC_PORT', f'{prefix}_RPC_USER', f'{prefix}_RPC_PASS'))
+    node_environment = {'PYTHONUNBUFFERED': '1', 'NODE_BITCOIN_IP': host, 'NODE_BITCOIN_PORT': port,
+        'NODE_BITCOIN_USER': user, 'NODE_BITCOIN_PASS': password}
     services['jam-rpc'] = {**common,
         'entrypoint': ['/opt/venv/bin/python', '/usr/local/lib/jm-xbt/paperclip-rpc-entry.py'],
         'environment': node_environment,
@@ -39,11 +43,13 @@ def add_bundled_jam(directory, image, app):
     wallet['volumes'].append('${APP_DATA_DIR}/jam-public:/run/paperclip-jam-public:ro')
     wallet['environment']['BARKD_JARS_PAIRING_ONION'] = '${APP_HIDDEN_SERVICE:-}'
     wallet['environment'].update(BARKD_JOINBLAKET_URL='https://localhost:28183',
-        BARKD_JOINBLAKET_CA_FILE='/run/paperclip-jam-public/cert.pem')
+        BARKD_JOINBLAKET_CA_FILE='/run/paperclip-jam-public/cert.pem',
+        PAPERCLIP_NODE_RPC_URL='${' + host_var + ':+${' + prefix + '_RPC_PORT:+http://' + host + ':' + port + '}}',
+        PAPERCLIP_NODE_RPC_USER=user, PAPERCLIP_NODE_RPC_PASSWORD=password)
     (directory / 'docker-compose.yml').write_text(json.dumps(compose, indent=2) + '\n')
     manifest = json.loads((directory / 'umbrel-app.yml').read_text())
-    manifest['dependencies'] = ['bitcoin']
-    manifest['description'] += ' Includes a separate JoinBlaket/Jam wallet with five jars. Select a BLAKE2b node; its chain is checked before Jam starts. Backups must include data, jam, jam-rpc and jam-public.'
+    manifest['dependencies'] = [node_app]
+    manifest['description'] += ' Includes a separate JoinBlaket/Jam wallet with five jars. The installed node is checked for BLAKE2b before Jam starts. Backups must include data, jam, jam-rpc and jam-public.'
     (directory / 'umbrel-app.yml').write_text(json.dumps(manifest, indent=2) + '\n')
     for volume in ('jam', 'jam-rpc', 'jam-public'):
         (directory / volume).mkdir()

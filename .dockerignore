@@ -1,6 +1,7 @@
 .git
 target
 .state
+artifacts
 .env
 **/*.cookie
 **/auth_token

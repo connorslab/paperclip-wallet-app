@@ -538,6 +538,9 @@ class RuntimeTest(unittest.TestCase):
         self.backend.broadcast_transaction.assert_awaited_once()
 
     def test_restored_jam_volume_preserves_bond_recovery_and_revokes_old_sessions(self):
+        self.check_bond_recovery_after_restore(shutil.copytree)
+
+    def check_bond_recovery_after_restore(self, restore):
         # Real encrypted wallet, bond registry, TLS files and durable journal;
         # all chain observations and broadcasts remain isolated synthetic data.
         bond, _ = self.bond_withdrawal()
@@ -566,7 +569,7 @@ class RuntimeTest(unittest.TestCase):
         restored_root = tempfile.TemporaryDirectory()
         self.addCleanup(restored_root.cleanup)
         restored = Path(restored_root.name).resolve() / 'jam'
-        shutil.copytree(self.directory, restored)
+        restore(self.directory, restored)
         self.app = create_app(data_dir=restored)
         self.state = get_daemon_state()
         self.client = TestClient(self.app, raise_server_exceptions=True)

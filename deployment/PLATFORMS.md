@@ -19,10 +19,11 @@ preserved. Choose an XBT/Blake2b-compatible node; a Bitcoin SHA-256 node cannot 
 used for this wallet.
 
 On StartOS, the **Node connection** action can reuse the installed Knots Blake2b
-companion's RPC connection and cookie. On Umbrel, **Use installed XBT node** uses
-the connection exported by a compatible installed node app. If your app does not
-provide that connection, select manual RPC setup. Provider compatibility depends
-on the node package; not every community-store combination has been tested.
+companion's RPC connection and cookie. On Umbrel, install **Bitcoin Knots
+(BLAKE2b)** from the BLAKE2b community store. Paperclip connects the bundled
+Jars service to that node automatically. Select **Use installed XBT node** to
+use it for the main wallet as well. An existing main wallet keeps its saved
+connection. Manual RPC setup remains available in wallet settings.
 
 Use a synchronized transaction index, or configure the bundled private pruned-node
 adapter as described in `BUNDLED-PRUNED.md`. Keep RPC on the private service network
@@ -53,11 +54,37 @@ Existing manually configured wallets retain their maintenance settings.
 
 ## Backup and recovery
 
-Back up the complete app data volume, including the mnemonic, database,
-configuration, authentication token, and optional adapter data. Stop the wallet
-before a manual file backup. Seed-only recovery does not preserve all Ark state.
-Restore to a stopped service and preserve ownership (wallet uid/gid 1000).
-Never run two wallet instances from the same backup.
+Back up the complete app state, including keys, databases, configuration,
+authentication and payment history. Keep the main wallet and Jars recovery
+words separately. The main seed alone cannot recover all Ark state or the
+separate Jars wallet.
+
+On **Umbrel**, open **Settings → Backups** and confirm the Paperclip app is included.
+Keep all four directories together in the app-data directory.
+
+| Directory | Contents |
+| --- | --- |
+| `data/` | Main wallet keys, Ark state, wallet settings and authentication |
+| `jam/` | Encrypted Jars wallets, bond records, payment journal and private service keys |
+| `jam-rpc/` | Credentials used between Jars and its node RPC filter |
+| `jam-public/` | Public certificate the wallet uses to authenticate Jars |
+
+For a consistent Umbrel backup, stop the Paperclip app before choosing
+**Back up now** and keep it stopped until the backup completes. Umbrel backs up
+application files while apps are running by default. Its SQLite snapshot step
+applies to Umbrel's own databases. Keep these directories on the app's internal
+storage. Umbrel excludes external mounts from the normal backup.
+[Umbrel backup guide](https://umbrel.com/support/backups-and-recovery/backing-up-your-data) ·
+[umbrelOS snapshot implementation](https://github.com/getumbrel/umbrel/blob/a72dac249974d1603be9423d3cf6ac1a2d8f65f9/packages/umbreld/source/modules/backups/backups.ts#L645-L665)
+
+On **StartOS 0.4**, use the bundled Paperclip package's service backup to capture
+`main`, `jam`, `jam-rpc` and `jam-public` together. For a manual file copy on
+either host, stop every Paperclip service first. Restore into a stopped instance
+with the original file permissions and ownership, including wallet uid/gid 1000.
+Keep the original instance offline while verifying the restored instance.
+Unlock the main wallet and Jars, check
+the balances and bond records after sync, and reconcile any payment marked
+unknown against its existing transaction before sending again.
 
 The wallet generates its own keys; the Umbrel seed is not used as a wallet seed.
 An authentication mismatch after restoration stops startup rather than silently
@@ -168,6 +195,11 @@ New Umbrel candidates require both `--image` and `--jam-image`, each pinned to a
 verified multi-architecture digest. The image workflow tests the Jars companion
 on each architecture and retains its pin as `jam-image.txt`. Omitting the
 companion is an error; it must not produce a wallet with a dead Jars setup page.
+The Umbrel package version is 0.10.1 and the wallet daemon version is 0.10.0.
+Its default node dependency is `blake2b-bitcoin-knots`. For an installation
+where the virtual `bitcoin` dependency supplies an XBT node with the standard
+`APP_BITCOIN_NODE_IP` and `APP_BITCOIN_RPC_*` exports, package with
+`--umbrel-node-app bitcoin`.
 StartOS 0.4 uses its native wrapper: Jars defaults on and resolves the installed
 Knots (BLAKE2b) node independently of the main wallet's saved connection. An
 explicitly saved disable choice remains respected. Native desktop packages

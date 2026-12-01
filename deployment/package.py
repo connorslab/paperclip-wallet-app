@@ -13,13 +13,15 @@ def write(path, value):
     path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
 
 
-def package(platform, image, destination, app='paperclip-wallet', jam_image=None):
+def package(platform, image, destination, app='paperclip-wallet', jam_image=None, umbrel_node_app=None):
     if not re.fullmatch(r'[a-z0-9][a-z0-9.:/_-]*:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}', image):
         raise ValueError('Supply a tag and immutable multi-architecture image index digest')
     if not re.fullmatch(r'[a-z][a-z0-9]*(-[a-z0-9]+)+', app):
         raise ValueError('Invalid app ID')
     if platform == 'startos' and app != 'paperclip-wallet':
         raise ValueError('Custom app IDs currently apply to Umbrel only')
+    if umbrel_node_app is not None and (platform != 'umbrel' or umbrel_node_app not in ('blake2b-bitcoin-knots', 'bitcoin')):
+        raise ValueError('Choose a supported Umbrel node app for an Umbrel package')
     if jam_image is not None and platform != 'umbrel':
         raise ValueError('Bundled Jam on StartOS requires its 0.4 wrapper, not this legacy generator')
     if platform == 'umbrel' and (jam_image is None or not re.fullmatch(r'[a-z0-9][a-z0-9.:/_-]*:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}', jam_image)):
@@ -33,14 +35,14 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
         (out / 'hooks/pre-start').chmod(0o755)
         write(out / 'umbrel-app.yml', {
             'manifestVersion': 1, 'id': app, 'name': 'Paperclip Wallet Beta', 'tagline': 'On-chain, Ark, and Lightning for XBT',
-            'category': 'bitcoin', 'version': '0.10.0', 'port': 38180,
+            'category': 'bitcoin', 'version': '0.10.1', 'port': 38180,
             'description': 'Beta XBT wallet preset to https://ark.paperclip-xbt.xyz. Configure your compatible XBT blockchain backend. Check live service status before funding. Back up the complete wallet.',
             'developer': 'Paperclip', 'website': 'https://github.com/connorslab/paperclip-wallet-app',
             'repo': 'https://github.com/connorslab/paperclip-wallet-app',
             'support': 'https://github.com/connorslab/paperclip-wallet-app/issues',
             'icon': 'https://raw.githubusercontent.com/connorslab/paperclip-wallet-app/main/web/icon.svg', 'dependencies': [], 'gallery': [], 'path': '', 'defaultUsername': '',
             'deterministicPassword': True, 'submitter': 'Paperclip',
-            'releaseNotes': 'Fixes blockchain RPC connections that could remain stuck after a canceled request or a closed server connection, leaving Ark balances unavailable. Connections can recover without restarting the wallet. Existing keys, authentication, settings, fees, recovery data, and older-client compatibility are unchanged. Interrupted payments are not automatically retried. Back up the complete wallet before updating.'
+            'releaseNotes': 'Adds the bundled Jars wallet and connects it to the installed BLAKE2b node. Make a complete backup before upgrading. After the update, include the main wallet and all three Jars directories in backups.'
         })
         write(out / 'docker-compose.yml', {'services': {
             'app_proxy': {'environment': {'APP_HOST': app + '_wallet_1', 'APP_PORT': '3000'}},
@@ -51,7 +53,7 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
         }})
         (out / 'data').mkdir()
         (out / 'data/.gitkeep').touch()
-        add_bundled_jam(out, jam_image, app)
+        add_bundled_jam(out, jam_image, app, umbrel_node_app or 'blake2b-bitcoin-knots')
     elif platform == 'startos':
         manifest = {
             'id': app, 'title': 'Paperclip Wallet Beta', 'version': '0.10.0.0', 'license': 'MIT',
@@ -124,5 +126,7 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--app-id', default='paperclip-wallet')
     parser.add_argument('--jam-image', help='Tested bundled Jam companion tag and immutable index digest (Umbrel)')
+    parser.add_argument('--umbrel-node-app', choices=('blake2b-bitcoin-knots', 'bitcoin'),
+                        help='Node dependency (default: blake2b-bitcoin-knots). Use bitcoin only for a BLAKE2b provider exporting APP_BITCOIN_* settings.')
     args = parser.parse_args()
-    package(args.platform, args.image, args.output, args.app_id, args.jam_image)
+    package(args.platform, args.image, args.output, args.app_id, args.jam_image, args.umbrel_node_app)

@@ -20,7 +20,8 @@ backups must include it, including `paperclip/payments.sqlite`.
 
 The Umbrel generator accepts `--jam-image` with an independently tested immutable
 companion image. It creates separate `jam`, `jam-rpc` and `jam-public` volumes.
-Only the RPC filter receives the selected node's credentials. Jam shares
+The main wallet supervisor and the restricted RPC filter receive the installed
+node's credentials. The Jars daemon receives only the filter cookie. Jam shares
 Paperclip's network namespace for verified loopback HTTPS; the wallet reads only its exported
 public certificate. Neither Jam keys nor the TLS private key are mounted into
 Paperclip. All four persistent directories must be backed up together. The

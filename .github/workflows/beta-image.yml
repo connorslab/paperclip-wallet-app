@@ -26,6 +26,7 @@ jobs:
       - name: Package and authentication tests
         run: |
           python3 -m unittest discover -s deployment -p test_package.py
+          sudo python3 -m unittest discover -s deployment -p test_package.py -k test_umbrel_hook
           python3 -m unittest discover -s deployment -p test_container.py
           python3 -m unittest discover -s deployment -p test_platform_node.py
           python3 -m unittest discover -s deployment -p test_managed_chain.py
@@ -80,6 +81,20 @@ jobs:
         run: |
           docker build -f deployment/jam/Dockerfile --label "org.opencontainers.image.source=https://github.com/connorslab/paperclip-wallet-app" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$JAM_IMAGE" .
           docker run --rm --network none --entrypoint /opt/venv/bin/python -e PYTHONPATH=/tests -e PAPERCLIP_CONTAINER_TESTS=1 -v "$PWD/deployment/jam:/tests:ro" "$JAM_IMAGE" -m unittest discover -s /tests -p 'test_*.py'
+      - name: Verify wallet-only upgrade, installed node and Jars discovery in the Umbrel stack
+        env:
+          IMAGE: ghcr.io/connorslab/paperclip-wallet-app:build-${{ github.run_id }}-${{ matrix.arch }}
+          JAM_IMAGE: ghcr.io/connorslab/paperclip-wallet-app:jam-build-${{ github.run_id }}-${{ matrix.arch }}
+        run: sudo python3 deployment/test_umbrel_stack.py "$IMAGE" "$JAM_IMAGE"
+      - name: Verify a stopped main wallet and Jars restore together
+        env:
+          IMAGE: ghcr.io/connorslab/paperclip-wallet-app:build-${{ github.run_id }}-${{ matrix.arch }}
+          JAM_IMAGE: ghcr.io/connorslab/paperclip-wallet-app:jam-build-${{ github.run_id }}-${{ matrix.arch }}
+        run: |
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/tests:ro" -v "$stage:/stage" --entrypoint python3 "$IMAGE" /tests/deployment/test_umbrel_restore.py create /stage
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/tests:ro" -v "$stage:/stage:ro" --entrypoint /opt/venv/bin/python "$JAM_IMAGE" /tests/deployment/test_umbrel_restore.py restore /stage
       - name: Publish tested Jars architecture image
         if: inputs.publish
         env:
