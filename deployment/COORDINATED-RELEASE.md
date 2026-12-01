@@ -73,8 +73,18 @@ Jars password reopened the wallet with identical recovery words. The payment
 journal, RPC credential, TLS certificates and private file permissions also
 survived. The first backup mount timed out before data replacement. The same
 snapshot restored successfully after pausing mainnet header sync in the guest.
-The physical `umbrel.local` installation still needs testing once it is
-reachable from the release Mac.
+The physical Umbrel came back online and reported umbrelOS 2.0.0. Its
+Paperclip gateway redirected anonymous owner requests and the phone wallet
+lookup to Umbrel login. That phone lookup cannot reach Paperclip on the
+installed configuration. The app inventory and backup history require owner
+access. The installed package version and backup status still need confirmation
+through a trusted owner connection before an in-place candidate upgrade.
+
+On loopback, the candidate's gateway rule also passed with the physical
+host's exact umbrelOS 2.0.0 gateway source. A fresh phone grant could read all
+five jars without an Umbrel browser cookie. Invalid and revoked grants received
+HTTP 401, and the wallet owner routes still required both credentials.
+[Umbrel 2.0.0 gateway source](https://github.com/getumbrel/umbrel/blob/9298257b0e904ca8d8270b1702672666343f0b86/packages/umbreld/source/modules/app-gateway/app-gateway.ts)
 
 Two disposable hosted wallets also completed a payment on activated XBT Knots
 regtest through the ordinary wallet HTTP API. Preparing the review left the
