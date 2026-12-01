@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import shutil
 
-from jam_hosting import add_bundled_jam
+from jam_hosting import DEFAULT_NODE_APP, NODE_EXPORTS, add_bundled_jam
 
 
 def write(path, value):
@@ -20,7 +20,7 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
         raise ValueError('Invalid app ID')
     if platform == 'startos' and app != 'paperclip-wallet':
         raise ValueError('Custom app IDs currently apply to Umbrel only')
-    if umbrel_node_app is not None and (platform != 'umbrel' or umbrel_node_app not in ('blake2b-bitcoin-knots', 'bitcoin')):
+    if umbrel_node_app is not None and (platform != 'umbrel' or umbrel_node_app not in NODE_EXPORTS):
         raise ValueError('Choose a supported Umbrel node app for an Umbrel package')
     if jam_image is not None and platform != 'umbrel':
         raise ValueError('Bundled Jam on StartOS requires its 0.4 wrapper, not this legacy generator')
@@ -33,6 +33,8 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
         (out / 'hooks').mkdir()
         shutil.copyfile(root / 'deployment/umbrel-pre-start', out / 'hooks/pre-start')
         (out / 'hooks/pre-start').chmod(0o755)
+        shutil.copyfile(root / 'deployment/umbrel-jars-start.py', out / 'hooks/umbrel-jars-start.py')
+        (out / 'hooks/umbrel-jars-start.py').chmod(0o644)
         write(out / 'umbrel-app.yml', {
             'manifestVersion': 1, 'id': app, 'name': 'Paperclip Wallet Beta', 'tagline': 'On-chain, Ark, and Lightning for XBT',
             'category': 'bitcoin', 'version': '0.10.1', 'port': 38180,
@@ -53,7 +55,7 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
         }})
         (out / 'data').mkdir()
         (out / 'data/.gitkeep').touch()
-        add_bundled_jam(out, jam_image, app, umbrel_node_app or 'blake2b-bitcoin-knots')
+        add_bundled_jam(out, jam_image, app, umbrel_node_app or DEFAULT_NODE_APP)
     elif platform == 'startos':
         manifest = {
             'id': app, 'title': 'Paperclip Wallet Beta', 'version': '0.10.0.0', 'license': 'MIT',
@@ -126,7 +128,7 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--app-id', default='paperclip-wallet')
     parser.add_argument('--jam-image', help='Tested bundled Jam companion tag and immutable index digest (Umbrel)')
-    parser.add_argument('--umbrel-node-app', choices=('blake2b-bitcoin-knots', 'bitcoin'),
-                        help='Node dependency (default: blake2b-bitcoin-knots). Use bitcoin only for a BLAKE2b provider exporting APP_BITCOIN_* settings.')
+    parser.add_argument('--umbrel-node-app', choices=tuple(NODE_EXPORTS),
+                        help=f'Node dependency (default: {DEFAULT_NODE_APP}). Jars requires an XBT provider with descriptor wallet RPC enabled.')
     args = parser.parse_args()
     package(args.platform, args.image, args.output, args.app_id, args.jam_image, args.umbrel_node_app)

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,10 +27,13 @@ class FixtureNode(BaseHTTPRequestHandler):
         results = {'getblockchaininfo': {'chain': 'main', 'bestblockhash': tip, 'blocks': 961650,
                    'difficulty_blake2b': 1, 'initialblockdownload': False},
                    'getblockheader': {'hash': tip, 'height': 961650, 'header_version': 2},
-                   'getbestblockhash': tip, 'getindexinfo': {'txindex': {'synced': True}}}
+                   'getbestblockhash': tip, 'getindexinfo': {'txindex': {'synced': True}}, 'listwallets': []}
         result = results.get(call['method'])
         if call['method'] == 'getblockheader' and call.get('params') == [tip, False]:
             result = '00' * 164
+        if call['method'] == 'listwallets' and not Path('/capability/enabled').exists():
+            Path('/capability/unavailable').touch()
+            result = None
         error = None if result is not None else {'code': -32601, 'message': 'Unknown fixture RPC'}
         body = json.dumps({'result': result, 'error': error, 'id': call['id']}).encode()
         self.send_response(200)
@@ -49,7 +53,7 @@ def check_wallet():
     with urlopen(request, timeout=5) as response:
         assert json.load(response)['wallets'] == []
     saved = json.loads(Path('/data/chain/platform-wallet.json').read_text())
-    assert saved['bitcoind']['bitcoind'] == 'http://blake2b-bitcoin-knots_node_1:8332'
+    assert saved['bitcoind']['bitcoind'] == 'http://kilombino-bitcoin-knots_node_1:18453'
 
 
 def run_stack(wallet_image, jam_image):
@@ -68,8 +72,10 @@ def run_stack(wallet_image, jam_image):
         data = root / 'old-app'
         (data / 'data').mkdir(parents=True)
         env = {**os.environ, 'APP_DATA_DIR': str(data), 'APP_PASSWORD': 'ab' * 32,
-               'APP_BLAKE2B_RPC_HOST': 'blake2b-bitcoin-knots_node_1', 'APP_BLAKE2B_RPC_PORT': '8332',
-               'APP_BLAKE2B_RPC_USER': 'fixture', 'APP_BLAKE2B_RPC_PASS': 'compose-$-test'}
+               'APP_KILOMBINO_KNOTS_NODE_IP': 'kilombino-bitcoin-knots_node_1', 'APP_KILOMBINO_KNOTS_RPC_PORT': '18453',
+               'APP_KILOMBINO_KNOTS_RPC_USER': 'fixture', 'APP_KILOMBINO_KNOTS_RPC_PASS': 'compose-$-test'}
+        # Umbrel upgrades the hooks directory alongside the Compose definition.
+        shutil.copytree(out / 'hooks', data / 'hooks')
         subprocess.run([str(out / 'hooks/pre-start')], env=env, check=True)
         model = json.loads((out / 'docker-compose.yml').read_text())
         services = model['services']
@@ -80,14 +86,30 @@ def run_stack(wallet_image, jam_image):
             service['image'] = wallet_image if name == 'wallet' else jam_image
         fixture_file = str(Path(__file__).resolve()) + ':/fixture.py:ro'
         services['wallet']['volumes'].append(fixture_file)
+        capability = root / 'capability'
+        capability.mkdir()
+        os.chown(capability, 1000, 1000)
         services['fixture'] = {'image': wallet_image, 'entrypoint': ['python3', '/fixture.py', 'node'],
-                               'volumes': [fixture_file], 'networks': {'default': {'aliases': [env['APP_BLAKE2B_RPC_HOST']]}}}
+                               'volumes': [fixture_file, str(capability) + ':/capability'],
+                               'networks': {'default': {'aliases': [env['APP_KILOMBINO_KNOTS_NODE_IP']]}}}
         model['networks'] = {'default': {'internal': True}}
         runtime = out / 'qa.json'
         runtime.write_text(json.dumps(model))
         compose = ['docker', 'compose', '-p', app, '-f', str(runtime)]
         try:
             subprocess.run(compose + ['up', '--pull', 'never', '-d'], env=env, check=True)
+            deadline = time.monotonic() + 180
+            while not (capability / 'unavailable').exists():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('Jars never checked wallet RPC through its filter')
+                time.sleep(1)
+            health = compose + ['exec', '-T', 'wallet', 'python3', '/usr/local/lib/paperclip/health.py']
+            while subprocess.run(health, env=env, capture_output=True).returncode:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('Wallet unavailable while Jars was waiting for wallet RPC')
+                time.sleep(1)
+            assert not (data / 'jam-public/cert.pem').exists(), 'Jars started against a wallet-disabled node'
+            (capability / 'enabled').touch()
             deadline = time.monotonic() + 180
             while True:
                 probe = subprocess.run(compose + ['exec', '-T', 'wallet', 'python3', '/fixture.py', 'check'],
@@ -105,7 +127,7 @@ def run_stack(wallet_image, jam_image):
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['node']:
-        ThreadingHTTPServer(('0.0.0.0', 8332), FixtureNode).serve_forever()
+        ThreadingHTTPServer(('0.0.0.0', 18453), FixtureNode).serve_forever()
     elif sys.argv[1:] == ['check']:
         check_wallet()
     else:

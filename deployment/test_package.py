@@ -67,6 +67,8 @@ class PackageTest(unittest.TestCase):
             self.assertNotIn('jam', wallet.get('depends_on', []))
             self.assertEqual(companion['network_mode'], 'service:wallet')
             self.assertEqual(companion['depends_on'], ['wallet', 'jam-rpc'])
+            self.assertEqual(companion['entrypoint'][-1], '/usr/local/lib/paperclip/umbrel-jars-start.py')
+            self.assertTrue((out / 'hooks/umbrel-jars-start.py').is_file())
             self.assertEqual(wallet['environment']['BARKD_JARS_PAIRING_ONION'], '${APP_HIDDEN_SERVICE:-}')
             self.assertEqual(wallet['environment']['BARKD_JOINBLAKET_URL'], 'https://localhost:28183')
             self.assertIn('${APP_DATA_DIR}/jam-public:/run/paperclip-jam-public:ro', wallet['volumes'])
@@ -80,7 +82,7 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(services['app_proxy']['environment']['PROXY_AUTH_WHITELIST'], '/api/v1/paired-jars/request')
             self.assertNotIn('PROXY_AUTH_ADD', services['app_proxy']['environment'])
             manifest = json.loads((out / 'umbrel-app.yml').read_text())
-            self.assertEqual(manifest['dependencies'], ['blake2b-bitcoin-knots'])
+            self.assertEqual(manifest['dependencies'], ['kilombino-bitcoin-knots'])
             self.assertEqual(manifest['version'], '0.10.1')
             for volume in ('data', 'jam', 'jam-rpc', 'jam-public'):
                 self.assertTrue((out / volume).is_dir())
@@ -92,7 +94,8 @@ class PackageTest(unittest.TestCase):
         # No engine, registry, real provider or credentials needed for config.
         image = 'example.invalid/paperclip:test@sha256:' + 'a' * 64
         with tempfile.TemporaryDirectory() as directory:
-            for dependency, prefix, suffix in [('blake2b-bitcoin-knots', 'APP_BLAKE2B', 'RPC_HOST'),
+            for dependency, prefix, suffix in [('kilombino-bitcoin-knots', 'APP_KILOMBINO_KNOTS', 'NODE_IP'),
+                                              ('blake2b-bitcoin-knots', 'APP_BLAKE2B', 'RPC_HOST'),
                                               ('bitcoin', 'APP_BITCOIN', 'NODE_IP')]:
                 out = Path(directory) / dependency
                 packaging.package('umbrel', image, out, jam_image=image, umbrel_node_app=dependency)
@@ -102,12 +105,12 @@ class PackageTest(unittest.TestCase):
                 base.write_text(json.dumps({'services': {'app_proxy': {'image': image}}}))
                 cmd = compose + ['-p', 'fixture', '-f', str(base), '-f', str(out / 'docker-compose.yml'),
                                  'config', '--format', 'json']
-                host = 'blake2b-bitcoin-knots_node_1'
+                host = dependency + '_node_1'
                 exports = {f'{prefix}_{suffix}': host, f'{prefix}_RPC_PORT': '8332',
                            f'{prefix}_RPC_USER': 'fixture', f'{prefix}_RPC_PASS': 'fixture-opaque-rpc'}
                 env = {'PATH': os.environ['PATH'], 'HOME': directory, 'APP_DATA_DIR': str(out),
                        'APP_PASSWORD': 'fixture-app', 'APP_BITCOIN_NODE_IP': 'other',
-                       'APP_BLAKE2B_RPC_HOST': 'other'}
+                       'APP_BLAKE2B_RPC_HOST': 'other', 'APP_KILOMBINO_KNOTS_NODE_IP': 'other'}
                 for missing in (None, f'{prefix}_{suffix}', f'{prefix}_RPC_PORT'):
                     inputs = {**env, **exports}
                     if missing:

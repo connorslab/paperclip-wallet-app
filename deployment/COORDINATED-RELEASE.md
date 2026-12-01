@@ -12,6 +12,28 @@ The release version and date are not assigned yet. The current version numbers
 not a completed unified release. Do not reuse an uploaded build number, rewrite an
 existing release tag, or replace a published binary in place.
 
+## Hosted package acceptance, December 1, 2026
+
+The installed StartOS 0.4.0.4 service completed its first encrypted backup of
+Paperclip 0.10.0:13. StartOS reported success for both system data and the
+selected service. The candidate's SDK backup and restore callbacks also passed
+a four-volume round trip with disposable data on Linux.
+[StartOS SDK restore test](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/46680265541)
+
+The Umbrel 0.10.1 wrapper selects a wallet-capable XBT Knots provider, preserves
+the existing wallet directory on upgrade, and waits for descriptor wallet RPC
+before starting Jars. An isolated Knots regtest exercised both wallet-disabled
+and wallet-enabled configurations through the restricted filter. The enabled
+configuration created and listed a watch-only descriptor wallet. On macOS, a
+stopped four-volume Kopia restore preserved the main wallet fingerprint, Jars
+bond and pending withdrawal. The restored journal prevented a second broadcast.
+
+An isolated run of Umbrel 2.0.1's gateway against the Paperclip daemon exercised
+owner login, a scoped phone request for all five jars and rejection after
+revocation. It used a fixture Jam session and a disposable Umbrel account stub.
+Installed host upgrade, restore, pairing and settlement still require their own
+acceptance evidence.
+
 ## Portable payment recovery, December 1, 2026
 
 The iOS simulator and Android emulator each restored a version 3 archive written

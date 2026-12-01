@@ -19,8 +19,8 @@ preserved. Choose an XBT/Blake2b-compatible node; a Bitcoin SHA-256 node cannot 
 used for this wallet.
 
 On StartOS, the **Node connection** action can reuse the installed Knots Blake2b
-companion's RPC connection and cookie. On Umbrel, install **Bitcoin Knots
-(BLAKE2b)** from the BLAKE2b community store. Paperclip connects the bundled
+companion's RPC connection and cookie. On Umbrel, install **Bitcoin Knots**
+from the Kilombino community store. Paperclip connects the bundled
 Jars service to that node automatically. Select **Use installed XBT node** to
 use it for the main wallet as well. An existing main wallet keeps its saved
 connection. Manual RPC setup remains available in wallet settings.
@@ -196,10 +196,15 @@ verified multi-architecture digest. The image workflow tests the Jars companion
 on each architecture and retains its pin as `jam-image.txt`. Omitting the
 companion is an error; it must not produce a wallet with a dead Jars setup page.
 The Umbrel package version is 0.10.1 and the wallet daemon version is 0.10.0.
-Its default node dependency is `blake2b-bitcoin-knots`. For an installation
+Its default node dependency is `kilombino-bitcoin-knots`. Jars checks wallet
+RPC through its restricted filter before starting. The main wallet stays
+available while Jars waits. For an installation
 where the virtual `bitcoin` dependency supplies an XBT node with the standard
 `APP_BITCOIN_NODE_IP` and `APP_BITCOIN_RPC_*` exports, package with
 `--umbrel-node-app bitcoin`.
+The mining-oriented `blake2b-bitcoin-knots` package disables wallet RPC by
+default. Use `--umbrel-node-app blake2b-bitcoin-knots` for Jars only when
+the operator has enabled descriptor wallet RPC on that node.
 StartOS 0.4 uses its native wrapper: Jars defaults on and resolves the installed
 Knots (BLAKE2b) node independently of the main wallet's saved connection. An
 explicitly saved disable choice remains respected. Native desktop packages

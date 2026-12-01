@@ -107,9 +107,12 @@ def check_restore(data, kopia):
                 fixture_image = 'example.invalid/wallet:test@sha256:' + 'a' * 64
                 package('umbrel', fixture_image, source, jam_image=fixture_image)
                 compose = json.loads((source / 'docker-compose.yml').read_text())
-                volumes = {mount.split(':', 1)[0] for svc in compose['services'].values()
-                           for mount in svc.get('volumes', []) if mount.startswith('${APP_DATA_DIR}/')}
-                self.assertEqual(volumes, {'${APP_DATA_DIR}/' + name for name in VOLUMES})
+                mounts = [mount for svc in compose['services'].values() for mount in svc.get('volumes', [])
+                          if mount.startswith('${APP_DATA_DIR}/')]
+                hook = '${APP_DATA_DIR}/hooks/umbrel-jars-start.py:/usr/local/lib/paperclip/umbrel-jars-start.py:ro'
+                self.assertIn(hook, mounts)
+                self.assertEqual({mount.split(':', 1)[0] for mount in mounts if mount != hook},
+                                 {'${APP_DATA_DIR}/' + name for name in VOLUMES})
                 manifest = json.loads((source / 'umbrel-app.yml').read_text())
                 self.assertFalse(manifest.get('backupIgnore'))
                 self.assertFalse(manifest.get('storage', {}).get('dataRoot'))

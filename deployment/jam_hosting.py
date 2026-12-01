@@ -4,6 +4,14 @@ from pathlib import Path
 import re
 
 
+DEFAULT_NODE_APP = 'kilombino-bitcoin-knots'
+NODE_EXPORTS = {
+    DEFAULT_NODE_APP: ('APP_KILOMBINO_KNOTS', 'NODE_IP'),
+    'blake2b-bitcoin-knots': ('APP_BLAKE2B', 'RPC_HOST'),
+    'bitcoin': ('APP_BITCOIN', 'NODE_IP'),
+}
+
+
 def add_bundled_jam(directory, image, app, node_app):
     if not re.fullmatch(r'[a-z0-9][a-z0-9.:/_-]*:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}', image):
         raise ValueError('Jam needs its tested, immutable multi-architecture companion image')
@@ -17,7 +25,7 @@ def add_bundled_jam(directory, image, app, node_app):
         'stop_grace_period': '2m', 'security_opt': ['no-new-privileges:true'], 'cap_drop': ['ALL']}
     # Umbrel sources the exports of the declared dependency. Knots BLAKE2b
     # supplies a Compose hostname, not the IP field from the virtual bitcoin app.
-    prefix, host_key = ('APP_BLAKE2B', 'RPC_HOST') if node_app == 'blake2b-bitcoin-knots' else ('APP_BITCOIN', 'NODE_IP')
+    prefix, host_key = NODE_EXPORTS[node_app]
     host_var = f'{prefix}_{host_key}'
     host, port, user, password = ('${' + key + ':-}' for key in
         (host_var, f'{prefix}_RPC_PORT', f'{prefix}_RPC_USER', f'{prefix}_RPC_PASS'))
@@ -29,12 +37,14 @@ def add_bundled_jam(directory, image, app, node_app):
         'volumes': ['${APP_DATA_DIR}/jam-rpc:/rpc-filter']}
     services['jam'] = {**common, 'depends_on': ['wallet', 'jam-rpc'],
         'network_mode': 'service:wallet',
+        'entrypoint': ['tini', '-g', '--', '/opt/venv/bin/python', '/usr/local/lib/paperclip/umbrel-jars-start.py'],
         'environment': {'JMWALLETD_HOST': '127.0.0.1', 'JM_XBT_RPC_FILTER': 'external',
             'BITCOIN_RPC_URL': 'http://' + app + '_jam-rpc_1:28187',
             'BITCOIN_RPC_COOKIE': '/run/jm-xbt-rpc/client.cookie',
             'PAPERCLIP_JAM_PUBLIC_CERT_FILE': '/run/paperclip-jam-public/cert.pem'},
         'volumes': ['${APP_DATA_DIR}/jam:/data', '${APP_DATA_DIR}/jam-rpc:/run/jm-xbt-rpc:ro',
-            '${APP_DATA_DIR}/jam-public:/run/paperclip-jam-public']}
+            '${APP_DATA_DIR}/jam-public:/run/paperclip-jam-public',
+            '${APP_DATA_DIR}/hooks/umbrel-jars-start.py:/usr/local/lib/paperclip/umbrel-jars-start.py:ro']}
     # Share only the network namespace, never Jam's wallet files or TLS key.
     # Its loopback HTTPS certificate remains valid without disabling hostname checks.
     wallet = services['wallet']
