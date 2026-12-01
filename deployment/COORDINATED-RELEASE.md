@@ -118,6 +118,12 @@ emulator clients. The x86-64 and ARM64 packages passed the wallet-only upgrade,
 bundled Jars discovery and stopped wallet and Jars restore tests.
 [Native package checks](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46714455351)
 
+A disposable Umbrel then upgraded its private 0.10.1 installation to 0.10.2
+through the native app manager. The owner credential survived, bundled Jars
+listed wallets, and the wallet verified the actual ingress certificate for
+both its local hostname and IPv4 address. A separate client outside the guest
+verified the same certificate. The guest used Kilombino Knots regtest.
+
 The AMD64 candidate also passed an isolated test with the installed provider's
 exact 29.5.0.0 image. With pruning enabled and the transaction index disabled,
 the restricted RPC connection created and reloaded a watch-only descriptor
