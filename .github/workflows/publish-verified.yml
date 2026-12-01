@@ -56,6 +56,33 @@ jobs:
           gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$id" > "$STAGING_ASSET"
       - name: Check the reviewed archive, architecture image configs and filesystem contents
         run: python3 deployment/verify_server_promotion.py "$STAGING_ASSET" native oci
+      - name: Verify the release signature before publishing either image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          if ! jq -e 'any(.assets[]; .name=="SHA256SUMS.asc" and .state=="uploaded")' staging.json >/dev/null; then
+            test "$PUBLISH" = false
+            echo "Unsigned rehearsal completed without publication."
+            exit 0
+          fi
+          for item in SHA256SUMS SHA256SUMS.asc; do
+            id=$(jq -er --arg file "$item" '[.assets[]|select(.name==$file and .state=="uploaded")]|if length==1 then .[0].id else error("Expected one signing asset") end' staging.json)
+            gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$id" > "$item"
+          done
+          echo '8ad081b9e43f091c2744f003a1c5d29e66c72651e5dc93d7f3f4b14869029d25  SHA256SUMS' | sha256sum -c -
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          gpg --batch --import paperclip-release-signing-key.asc
+          gpg --batch --no-auto-key-retrieve --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS > signer.txt
+          grep -E '^\[GNUPG:\] VALIDSIG C286AC4A28045C7BDFDB4EA88DB2EC047CA729C5 .* AC121D21CE3BB408763DD608165128AF9E2F3216$' signer.txt >/dev/null
+          echo "$IMAGE_REPOSITORY:v0.10.0-beta.2@sha256:f09c9f1884f98c5443f7c3d97f7364bc0b0eeb2308a571b644ef225e3629bc69" > image.txt
+          echo "$IMAGE_REPOSITORY:jam-v0.10.0-beta.2@sha256:3ae6f754b1f221a2cd778328e338eb04af66744f65fd758a284946c42e3d840d" > jam-image.txt
+          grep -E '  (image|jam-image)\.txt$' SHA256SUMS > checks.txt
+          test "$(wc -l < checks.txt)" -eq 2
+          sha256sum -c checks.txt
       - if: inputs.publish
         uses: actions/upload-artifact@v4
         with:
@@ -90,14 +117,25 @@ jobs:
           echo '3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc  regctl' | sha256sum -c -
           chmod 700 regctl
           printf '%s' "$GH_TOKEN" | ./regctl registry login ghcr.io --user "$GITHUB_ACTOR" --pass-stdin
-          for tag in v0.10.0-beta.2 jam-v0.10.0-beta.2; do
+          tags=(v0.10.0-beta.2 jam-v0.10.0-beta.2)
+          declare -A pending
+          for tag in "${tags[@]}"; do
             source="ocidir://$PWD/oci:$tag"
             digest=$(./regctl manifest digest "$source")
             target="$IMAGE_REPOSITORY:$tag"
             if existing=$(./regctl manifest digest "$target" 2>error.txt); then
               test "$existing" = "$digest"
+              pending[$tag]=false
             else
               grep -Ei 'not found|manifest.unknown' error.txt >/dev/null
+              pending[$tag]=true
+            fi
+          done
+          for tag in "${tags[@]}"; do
+            source="ocidir://$PWD/oci:$tag"
+            digest=$(./regctl manifest digest "$source")
+            target="$IMAGE_REPOSITORY:$tag"
+            if [[ ${pending[$tag]} == true ]]; then
               ./regctl image copy "$source" "$target"
             fi
             test "$(./regctl manifest digest "$target")" = "$digest"
