@@ -12,9 +12,19 @@ sections identify the builds tested on each platform. Do not reuse an uploaded
 build number, rewrite an existing release tag, or replace a published binary in
 place.
 
+## Mobile Jars maker and reconnection hotfix, December 1, 2026
+
+iOS 0.2.0 (84) and Android 0.2.0 (8) reconnect the last verified Jars pairing when the wallet is unlocked and Jars opens. Forgetting the connection clears the saved grant. If the host revokes the grant or restarts its Jars service, unlock Jars on the host and pair the phone again. [Public TestFlight](https://testflight.apple.com/join/GJNNFBEj) · [Signed Android release](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.4)
+
+Maker setup shows the minimum and fee together. Hosts that supply the maker nickname let the phone identify its own offer in a fresh order book. Hosts that support the capacity check calculate the eligible amount for the proposed terms before the user starts the maker. In an isolated regtest, a pre-funded wallet produced insufficient, variable and ready results at the expected minimums while the maker stayed idle.
+
+All 143 Swift tests and four iOS UI tests passed. Android passed 17 Jars device checks and a separate pinned HTTPS pairing test. Upgrading the signed Android APK from build 7 preserved a watch-only wallet and its pairing across cold launches. Forget prevented a subsequent connection on both platforms. Apple approved build 84 for the external Paperclip Beta group. Both the APK signer and the public release checksum signature verified against the established Paperclip keys.
+
+F-Droid 2.0.3 updated an existing build 7 installation to build 8 through Paperclip's public repository. The watch-only wallet survived the update and the installed APK matched the GitHub checksum. All 16 public files verified. Applying the signed incremental update to the original build 7 catalog produced the signed build 8 catalog exactly. The wallet downloads page lists the new builds and offers the same verified APK through both Android download paths. [Wallet downloads](https://ark.paperclip-xbt.xyz/wallet/)
+
 ## Android beta updates through F-Droid, December 1, 2026
 
-The [wallet downloads page](https://ark.paperclip-xbt.xyz/wallet/) offers Paperclip's signed F-Droid repository as the primary Android channel and the GitHub APK as a direct download. Both serve the same 0.2.0 build 7. F-Droid 2.0.3 on Android 16 updated a GitHub installation of build 6 in place. After unlocking build 7, the same watch-only test wallet was still selected. The installed APK matched the signed GitHub release checksum. [Stage and verify the next F-Droid update](fdroid/README.md).
+The wallet downloads page offers Paperclip's signed F-Droid repository as the primary Android channel and the GitHub APK as a direct download. At launch, both served the same 0.2.0 build 7. F-Droid 2.0.3 on Android 16 updated a GitHub installation of build 6 in place. After unlocking build 7, the same watch-only test wallet was still selected. The installed APK matched the signed GitHub release checksum. [Wallet downloads](https://ark.paperclip-xbt.xyz/wallet/) · [Stage and verify the next F-Droid update](fdroid/README.md)
 
 ## Mobile fidelity bond hotfix, December 1, 2026
 
