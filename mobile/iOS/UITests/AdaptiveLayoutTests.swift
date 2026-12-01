@@ -251,6 +251,8 @@ final class AdaptiveLayoutTests: XCTestCase {
 		XCTAssertTrue(guide.isHittable)
 		capture(app, "Jars earning overview")
 		openJarsTool(app, "settings", "Maker settings")
+		capture(app, "Maker settings overview")
+		app.buttons["Edit maker terms"].tap()
 		let percentage = app.buttons["Percentage"].firstMatch
 		XCTAssertTrue(percentage.isHittable); percentage.tap()
 		XCTAssertTrue(app.staticTexts["At 1,000,000 sats, your fee is 50 sats."].exists)
@@ -277,7 +279,7 @@ final class AdaptiveLayoutTests: XCTestCase {
 		XCTAssertFalse(app.staticTexts["J5Synthetic0"].exists)
 		app.navigationBars["Order book"].buttons.firstMatch.tap()
 		openJarsTool(app, "settings", "Maker settings")
-		XCTAssertTrue(app.staticTexts["At 1,000,000 sats, your fee is 50 sats."].exists, "Fee draft survives navigation")
+		XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "0.005% per CoinJoin")).firstMatch.exists, "Fee draft survives navigation")
 		app.navigationBars["Maker settings"].buttons.firstMatch.tap()
 		openJarsTool(app, "guide", "How earning works")
 		XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "JoinBlaket’s default takers require a fidelity bond.")).firstMatch.exists)
@@ -305,6 +307,52 @@ final class AdaptiveLayoutTests: XCTestCase {
 		XCTAssertFalse(app.buttons["Review payment"].isEnabled)
 		capture(app, "Bond withdrawal fixed input")
 		app.buttons["Close"].tap()
+	}
+	func testRunningMakerOpensOrderBookAndShowsItsUnfilteredOffer() {
+		continueAfterFailure = false
+		let app = XCUIApplication()
+		app.launchArguments = ["-build61-preview", "-joinblaket-preview", "-jam-maker-listing-preview", "-appearance", "dark"]
+		app.launch()
+		XCTAssertTrue(app.navigationBars["Jars"].waitForExistence(timeout: 15))
+		openJarsTool(app, "market", "Order book")
+		XCTAssertTrue(app.staticTexts["Your offer is listed in this snapshot."].waitForExistence(timeout: 8))
+		let own = app.staticTexts["Your offer"].firstMatch
+		for _ in 0..<6 { if own.isHittable { break }; app.scrollViews.firstMatch.swipeUp() }
+		XCTAssertTrue(own.isHittable)
+		XCTAssertTrue(app.staticTexts["J5Synthetic11"].isHittable)
+	}
+	func testVerifiedPairingReconnectsAfterRelaunchAndForgettingPersists() throws {
+		guard let code = ProcessInfo.processInfo.environment["PAPERCLIP_SYNTHETIC_PAIRING"] else {
+			throw XCTSkip("Requires the isolated loopback HTTPS Jars fixture")
+		}
+		continueAfterFailure = false
+		let app = XCUIApplication()
+		app.launchArguments = ["-build61-preview", "-jam-reconnect-test"]
+		app.launchEnvironment["PAPERCLIP_SYNTHETIC_PAIRING"] = code
+		app.launch()
+		let verify = app.buttons["Verify and save connection"]
+		XCTAssertTrue(verify.waitForExistence(timeout: 10)); verify.tap()
+		let connected = app.buttons["Forget this connection"]
+		XCTAssertTrue(connected.waitForExistence(timeout: 20))
+		app.terminate()
+		app.launchEnvironment.removeValue(forKey: "PAPERCLIP_SYNTHETIC_PAIRING")
+		app.launch()
+		XCTAssertTrue(connected.waitForExistence(timeout: 20))
+		openJarsTool(app, "settings", "Maker settings")
+		XCTAssertTrue(app.buttons["Review maker setup"].waitForExistence(timeout: 10))
+		capture(app, "Maker setup with funded jars")
+		app.buttons["Review maker setup"].tap()
+		let guidance = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Your largest possible offer is")).firstMatch
+		XCTAssertTrue(guidance.waitForExistence(timeout: 8))
+		XCTAssertFalse(app.buttons["Start maker"].exists)
+		capture(app, "Maker capacity below minimum")
+		app.navigationBars["Maker settings"].buttons.firstMatch.tap()
+		for _ in 0..<8 { if connected.isHittable { break }; app.scrollViews.firstMatch.swipeDown() }
+		connected.tap()
+		app.terminate(); app.launch()
+		XCTAssertTrue(app.buttons["Scan pairing code"].waitForExistence(timeout: 10))
+		XCTAssertFalse(connected.exists)
+		XCTAssertFalse(app.buttons["Retry saved connection"].exists)
 	}
 	func testBondFundingKeepsRegisteredAddressAndDateFixed() {
 		continueAfterFailure = false

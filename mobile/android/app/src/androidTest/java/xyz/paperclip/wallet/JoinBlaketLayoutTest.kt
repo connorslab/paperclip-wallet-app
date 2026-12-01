@@ -168,6 +168,41 @@ class JoinBlaketLayoutTest {
 		compose.runOnIdle { assertNull(state.client.value); assertNull(state.authorization.value); assertNull(state.session.value) }
 	}
 	@get:Rule val compose = createComposeRule()
+	@Test fun savedPairingReconnectsOnFreshJarsStateAndForgetPersists() {
+		val arguments = InstrumentationRegistry.getArguments()
+		val endpoint = arguments.getString("savedPairingTestOrigin")
+		val pin = arguments.getString("savedPairingTestPin")
+		org.junit.Assume.assumeTrue(endpoint?.startsWith("https://127.0.0.1:") == true && !pin.isNullOrEmpty())
+		val store = SecureStore(InstrumentationRegistry.getInstrumentation().targetContext)
+		org.junit.Assume.assumeTrue(store.read("jars-pairing") == null)
+		val payload = JSONObject().put("kind","paperclip-jars-v1").put("scope","jars_manage_v1").put("endpoint",endpoint)
+			.put("wallet","fixture.jmdat").put("token","pj1_" + "a".repeat(64)).put("expires",4_000_000_000L).put("certificate_sha256",pin)
+		val text = "paperclip-jars:" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toString().toByteArray())
+		val state = androidx.compose.runtime.mutableStateOf(JoinBlaketUiState())
+		compose.setContent { androidx.compose.runtime.key(state.value) { MaterialTheme(colorScheme = paperclipColors(true)) { Surface {
+			Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp)) { JoinBlaketPage(state.value) }
+		} } } }
+		fun waitFor(label: String) = compose.waitUntil(20000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+		try {
+			waitFor("Paste pairing code")
+			compose.onNodeWithText("Paste pairing code").performTextReplacement(text)
+			compose.onNodeWithText("Review connection").performScrollTo().performClick()
+			compose.onNodeWithText("Verify and save connection").performScrollTo().performClick()
+			waitFor("Paired with your Paperclip host")
+			assertNotNull(store.read("jars-pairing"))
+			compose.runOnIdle { state.value = JoinBlaketUiState() }
+			waitFor("Paired with your Paperclip host")
+			compose.runOnIdle { assertTrue(state.value.paired.value); assertEquals(5,state.value.jars.value.size) }
+			compose.onNodeWithText("Forget this connection").performScrollTo().performClick()
+			waitFor("Scan pairing code")
+			assertNull(store.read("jars-pairing"))
+			compose.runOnIdle { state.value = JoinBlaketUiState() }
+			waitFor("Scan pairing code")
+			compose.onNodeWithText("Retry saved connection").assertDoesNotExist()
+		} finally {
+			store.delete("jars-pairing")
+		}
+	}
 	@Test fun changingAuthorizationClosesPaymentHistoryBeforeAnotherLookup() {
 		val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
 		val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
@@ -313,7 +348,7 @@ class JoinBlaketLayoutTest {
 		compose.onNodeWithText("Ready: Jar has confirmed funds").performScrollTo().assertIsDisplayed()
 		compose.onNodeWithText("Needed: Choose a maker minimum covered by one jar").assertExists()
 		compose.onNodeWithText("Review maker setup").performScrollTo().assertIsNotEnabled()
-		compose.onNodeWithText("Set up a fidelity bond").performScrollTo().performClick()
+		compose.onNodeWithText("Manage fidelity bonds").performScrollTo().performClick()
 		compose.onNodeWithText("Fund from Cherry").performScrollTo().performClick()
 		compose.onNodeWithText("Review payment").performScrollTo().assertIsNotEnabled()
 		compose.onNodeWithTag("bond-coin-"+"1".repeat(64)+":0").performScrollTo().performClick()
@@ -351,12 +386,14 @@ class JoinBlaketLayoutTest {
 
 	@Test fun percentageAndMarketComparisonKeepUserFeeAndNeverStartMaker() {
 		val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
+		val nickname = java.util.concurrent.atomic.AtomicReference<String?>(null)
 		val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
 			val path = chain.request().url.encodedPath; paths.add(path)
 			check(chain.request().method == "GET")
 			val now = java.time.Instant.now().epochSecond
 			val body = when (path) {
-				"/api/v1/session" -> """{"session":true,"wallet_name":"fixture.jmdat"}"""
+				"/api/v1/session" -> JSONObject().put("session",true).put("wallet_name","fixture.jmdat")
+					.put("maker_running",nickname.get() != null).put("nickname",nickname.get()).toString()
 				"/api/v1/paperclip/market/100000" -> """{"amount_sat":100000,"fetched_at":$now,"book_updated_at":$now,"status":"fresh","maker_count":2,"median_fee_sat":"75.5","excluded_offer_count":0,"offers":${org.json.JSONArray((0 until 12).map { i -> JSONObject().put("id",i).put("maker","J5Synthetic$i").put("fee","100").put("relative",false).put("min_sat",27300).put("max_sat",1000000+i).put("fee_sat",100).put("mining_contribution_sat",0).put("bond_verified",true) })}}"""
 				else -> error("Unexpected request")
 			}
@@ -374,6 +411,8 @@ class JoinBlaketLayoutTest {
 		} } }
 		compose.onNodeWithText("Percentage").assertDoesNotExist()
 		compose.onNodeWithText("Maker settings").performScrollTo().performClick()
+		compose.onNodeWithText("Percentage").assertDoesNotExist()
+		compose.onNodeWithText("Edit maker terms").performScrollTo().performClick()
 		compose.onNodeWithText("Percentage").performScrollTo().performClick()
 		compose.onNodeWithText("Your fee: 0.005%").performScrollTo().assertIsDisplayed()
 		compose.onNodeWithText("At 1,000,000 sats, your fee is 50 sats.").assertExists()
@@ -385,7 +424,6 @@ class JoinBlaketLayoutTest {
 		capture("android-maker-settings")
 		compose.onNodeWithText("Done").performClick()
 		compose.onNodeWithText("Order book").performScrollTo().performClick()
-		compose.onNodeWithText("Refresh order book").performScrollTo().performClick()
 		compose.waitUntil(10000) { compose.onAllNodesWithText("Median maker fee: 75.5 sats",substring=true).fetchSemanticsNodes().isNotEmpty() }
 		compose.onNodeWithText("Median maker fee: 75.5 sats",substring=true).performScrollTo().assertIsDisplayed()
 		compose.onNodeWithText("J5Synthetic0").performScrollTo().assertIsDisplayed()
@@ -401,6 +439,60 @@ class JoinBlaketLayoutTest {
 		compose.onNodeWithText("How earning works").performScrollTo().performClick()
 		compose.onNodeWithText("JoinBlaket’s default takers require a fidelity bond.",substring=true).performScrollTo().assertIsDisplayed()
 		assertEquals(listOf("/api/v1/session","/api/v1/paperclip/market/100000"),paths.toList())
+		compose.onNodeWithText("Done").performClick()
+		nickname.set("J5Synthetic11")
+		compose.onNodeWithText("Order book").performScrollTo().performClick()
+		compose.waitUntil(10000) { compose.onAllNodesWithText("Your offer").fetchSemanticsNodes().isNotEmpty() }
+		compose.onNodeWithText("Your offer").performScrollTo().assertIsDisplayed()
+		compose.onNodeWithText("J5Synthetic11").performScrollTo().assertIsDisplayed()
+		compose.onNodeWithText("Your maker nickname: J5Synthetic11").assertExists()
+		nickname.set("J5Other")
+		compose.onNodeWithText("Refresh order book").performScrollTo().performClick()
+		compose.waitUntil(10000) { compose.onAllNodesWithText("Your offer has not appeared in this snapshot.").fetchSemanticsNodes().isNotEmpty() }
+		compose.onNodeWithText("Your offer").assertDoesNotExist()
+		compose.onNodeWithText("Your maker nickname: J5Other").assertExists()
+	}
+
+	@Test fun makerReviewChecksCapacityBeforeOfferingStart() {
+		val sessionReply = JSONObject().put("session",true).put("wallet_name","fixture.jmdat")
+			.put("maker_running",false).put("rescanning",false).put("coinjoin_in_process",false).put("maker_capacity_check",true)
+		val max = java.util.concurrent.atomic.AtomicLong(95_000)
+		val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+		val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+			val path = chain.request().url.pathSegments.last(); calls.add(path)
+			val result = when (path) {
+				"session" -> sessionReply
+				"maker-capacity" -> JSONObject().put("wallet","fixture.jmdat").put("minimum_sat",100000)
+					.put("eligible_balance_sat",140000).put("change_reserve_sat",27301).put("max_fillable_sat",max.get())
+					.put("guaranteed_max_sat",90000).put("status",if (max.get() <= 100000) "insufficient" else "variable")
+				else -> error("Unexpected maker mutation: $path")
+			}
+			okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("fixture")
+				.body(okhttp3.ResponseBody.create(null,result.toString())).build()
+		}.build()
+		val state = JoinBlaketUiState().apply {
+			wallet.value = "Test Jars"; session.value = sessionReply
+			authorization.value = JoinBlaketAuthorization("fixture.jmdat","synthetic-token")
+			client.value = JoinBlaketClient(JoinBlaketConnection("https://jam.example.invalid"),http)
+			jars.value = listOf(JSONObject().put("name","Apricot").put("id",0).put("confirmed_sat",140000)
+				.put("pending_sat",0).put("total_sat",160000).put("bond_sat",20000).put("frozen_sat",0))
+		}
+		compose.setContent { MaterialTheme(colorScheme=paperclipColors(true)) { Surface {
+			Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp)) { JoinBlaketPage(state) }
+		} } }
+		compose.onNodeWithText("Maker settings").performScrollTo().performClick()
+		compose.onNodeWithText("Edit maker terms").assertIsDisplayed()
+		compose.onNodeWithText("Review maker setup").performScrollTo().assertIsDisplayed()
+		capture("android-maker-settings-simple")
+		compose.onNodeWithText("Review maker setup").performClick()
+		compose.waitUntil(10000) { compose.onAllNodesWithText("This minimum is too high.",substring=true).fetchSemanticsNodes().isNotEmpty() }
+		compose.onNodeWithText("Start maker").assertDoesNotExist()
+		max.set(110000)
+		compose.onNodeWithText("Review maker setup").performScrollTo().performClick()
+		compose.waitUntil(10000) { compose.onAllNodesWithText("Start maker").fetchSemanticsNodes().isNotEmpty() }
+		compose.onNodeWithText("Your maker may skip this offer.",substring=true).assertExists()
+		compose.onNodeWithText("Cancel").performClick()
+		assertEquals(listOf("session","maker-capacity","session","maker-capacity"),calls.toList())
 	}
 
 	@Test fun visibilityGuardRejectsCoveredFixtureAndPreservesEvidence() {

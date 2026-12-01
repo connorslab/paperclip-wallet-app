@@ -374,6 +374,81 @@ class JoinBlaketTest {
 		assertTrue(result.summary(now+121).contains("stale"))
 		assertThrows(IllegalArgumentException::class.java) { JoinBlaketMarket.parse(row,200000,now) }
 	}
+	@Test fun makerOwnershipUsesExactActiveNicknameAndFreshUnfilteredRows() {
+		val now = 2_000_000_000L
+		val session = JSONObject().put("session",true).put("maker_running",true).put("nickname","J5Mine")
+		val other = JoinBlaketOffer(0,"J5mine","0",false,27300,200000,0,0,true)
+		val own = JoinBlaketOffer(1,"J5Mine","500",false,150000,300000,500,0,false)
+		val book = JoinBlaketMarket(100000,now,now,"fresh",1,"0",listOf(other,own))
+		fun message(value: JoinBlaketMarket?, time: Long = now) = JoinBlaketMakerListing.from(session,value,time)?.message
+		assertEquals("Your offer is listed in this snapshot.",message(book))
+		assertEquals(listOf(own,other),book.visibleOffers(false,false,"J5Mine"))
+		assertEquals(listOf(other),book.visibleOffers(true,false,"J5Mine"))
+		assertEquals("Your offer has not appeared in this snapshot.",message(book.copy(offers=listOf(other))))
+		assertEquals("No matching offer in this snapshot’s supported rows.",message(book.copy(offers=listOf(other),excluded=1)))
+		assertEquals("Your offer has not appeared in this snapshot.",message(book.copy(status="empty",offers=emptyList())))
+		for (noEvidence in listOf(null,book.copy(offers=null),book.copy(status="stale"),book.copy(status="unavailable"),book.copy(updated=null))) {
+			assertEquals("Refresh the order book to check your offer.",message(noEvidence))
+		}
+		assertEquals("Refresh the order book to check your offer.",message(book,now+121))
+		for (invalid in listOf(null,JSONObject.NULL,5,"J5Mine ","a".repeat(129))) {
+			session.put("nickname",invalid)
+			assertEquals("Your host hasn’t reported a maker nickname yet.",message(book))
+		}
+		session.put("nickname","J5Mine").put("maker_running",false)
+		assertNull(JoinBlaketMakerListing.from(session,book,now))
+		session.put("maker_running",true).put("session",false)
+		assertNull(JoinBlaketMakerListing.from(session,book,now))
+	}
+	@Test fun makerCapacityBindsWalletTermsAndSupportsLegacyHosts() = runBlocking {
+		val wallet = "fixture.jmdat"
+		val pair = JoinBlaketPairing.parse(pairingText())
+		val operations = mutableListOf<String>()
+		var support = true
+		var capacityCode = 200
+		val capacity = JSONObject().put("wallet",wallet).put("minimum_sat",100000).put("eligible_balance_sat",127301)
+			.put("max_fillable_sat",100000).put("guaranteed_max_sat",90000).put("change_reserve_sat",27301).put("status","insufficient")
+		var reply = capacity
+		val http = OkHttpClient.Builder().addInterceptor { chain ->
+			val req = chain.request()
+			val paired = req.url.encodedPath == "/api/v1/paired-jars/request"
+			val bytes = okio.Buffer(); req.body?.writeTo(bytes)
+			val body = if (bytes.size > 0) JSONObject(bytes.readUtf8()) else null
+			val operation = if (paired) body!!.getString("operation") else req.url.pathSegments.last()
+			operations.add(operation)
+			val status = operation in listOf("session","status")
+			val result = if (status) JSONObject().put("session",true).put("wallet_name",wallet).put("maker_capacity_check",support)
+			else {
+				if (paired) {
+					assertEquals("maker_capacity",operation); assertEquals(100000,body!!.getLong("minimum_sat"))
+					assertEquals("0.00005",body.getString("relative_fee")); assertEquals(wallet,body.getString("wallet"))
+				} else {
+					assertEquals("/api/v1/wallet/$wallet/paperclip/maker-capacity",req.url.encodedPath)
+					assertEquals("POST",req.method); assertEquals("0.00005",body!!.getString("cjfee_r"))
+				}
+				reply
+			}
+			Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(if(status) 200 else capacityCode).message("fixture")
+				.body(result.toString().toResponseBody()).build()
+		}.build()
+		val direct = JoinBlaketClient(pair.connection,http)
+		val paired = JoinBlaketClient(pair.connection,http,pair)
+		suspend fun review(c: JoinBlaketClient) = c.makerCapacity(100000,0,pair.authorization(),"0.00005")
+		assertEquals("insufficient",review(direct)?.status)
+		assertEquals("insufficient",review(paired)?.status)
+		capacity.put("max_fillable_sat",110000).put("status","variable")
+		assertEquals("variable",review(paired)?.status)
+		capacity.put("guaranteed_max_sat",100001).put("status","ready")
+		assertEquals("ready",review(direct)?.status)
+		for ((field, value) in listOf("wallet" to "other", "minimum_sat" to 90000, "guaranteed_max_sat" to 80000, "change_reserve_sat" to 1, "eligible_balance_sat" to "127301")) {
+			reply=JSONObject(capacity.toString()).put(field,value); assertTrue(runCatching { review(paired) }.isFailure)
+		}
+		reply = JSONObject().put("status","unsupported"); assertNull(review(paired))
+		capacityCode = 404; assertNull(review(direct)); assertTrue(runCatching { review(paired) }.isFailure)
+		capacityCode = 405; assertNull(review(direct))
+		capacityCode = 503; assertTrue(runCatching { review(direct) }.isFailure)
+		support = false; operations.clear(); assertNull(review(paired)); assertEquals(listOf("status"),operations)
+	}
 	private fun recoveryCases() = org.json.JSONArray(checkNotNull(javaClass.getResourceAsStream("/jam-recovery.json")).bufferedReader().use { it.readText() })
 	@Test fun recoveryMatchesSharedCases() {
 		val cases = recoveryCases()

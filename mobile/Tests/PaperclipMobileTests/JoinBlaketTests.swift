@@ -454,7 +454,8 @@ final class JoinBlaketTests: XCTestCase {
     func testRelativeMakerFeesUseExactFractionsAndPairingPreservesMode() async throws {
         let auth = try JoinBlaketAuthorization(wallet: "fixture.jmdat", token: "synthetic-token")
         JamStub.route = { request in
-            (200, request.url!.path == "/api/v1/session" ? "{\"session\":true,\"wallet_name\":\"fixture.jmdat\",\"maker_running\":false,\"coinjoin_in_process\":false,\"rescanning\":false}" : "{}")
+            if request.url!.path.hasSuffix("/maker-capacity") { return (404, "{}") }
+            return (200, request.url!.path == "/api/v1/session" ? "{\"session\":true,\"wallet_name\":\"fixture.jmdat\",\"maker_running\":false,\"coinjoin_in_process\":false,\"rescanning\":false}" : "{}")
         }
         let c = try client()
         for rate in JoinBlaketMakerFee.rates {
@@ -482,6 +483,51 @@ final class JoinBlaketTests: XCTestCase {
         JamStub.requests = []
         do { _ = try await paired.discardPayment(id: String(repeating: "a", count: 64), authorization: pair.authorization()); XCTFail("Management pairing cannot discard") } catch {}
         XCTAssertTrue(JamStub.requests.isEmpty)
+    }
+    func testMakerCapacityChecksExactTermsAndFailsClosedBeforeStart() async throws {
+        let pair = try JoinBlaketPairing(text: pairingText())
+        for paired in [false, true] {
+            let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [JamStub.self]
+            let client = try JoinBlaketClient(connection: pair.connection, configuration: config, pairing: paired ? pair : nil)
+            var maximum = 100_000, guaranteed = 100_000, status = "insufficient", code = 200
+            var starts = 0
+            JamStub.route = { request in
+                let body = try? JSONSerialization.jsonObject(with: JamStub.bodies.last!) as? [String: Any]
+                let op = paired ? body?["operation"] as? String : request.url!.lastPathComponent
+                switch op {
+                case "status", "session":
+                    return (200,#"{"session":true,"wallet_name":"fixture.jmdat","maker_running":false,"coinjoin_in_process":false,"rescanning":false,"maker_capacity_check":true}"#)
+                case "maker_capacity", "maker-capacity":
+                    if paired { XCTAssertEqual(body?["minimum_sat"] as? Int, 100_000); XCTAssertEqual(body?["fee_sat"] as? Int, 100) }
+                    else { XCTAssertEqual(body?["minsize"] as? String, "100000"); XCTAssertEqual(body?["cjfee_a"] as? String, "100") }
+                    return (code, "{\"wallet\":\"fixture.jmdat\",\"status\":\"\(status)\",\"minimum_sat\":100000,\"eligible_balance_sat\":190000,\"max_fillable_sat\":\(maximum),\"guaranteed_max_sat\":\(guaranteed),\"change_reserve_sat\":27301}")
+                case "start", "start_maker": starts += 1; return (200,"{}")
+                default: XCTFail("Unexpected operation"); return (500,"{}")
+                }
+            }
+            let auth = try pair.authorization()
+            let capacity = try await client.makerCapacity(minimumSat: 100_000, feeSat: 100, authorization: auth)
+            XCTAssertEqual(capacity?.status, .insufficient); XCTAssertEqual(starts, 0)
+            do { try await client.startMaker(minimumSat: 100_000, feeSat: 100, authorization: auth); XCTFail("Equal maximum blocks start") }
+            catch JoinBlaketError.insufficientMakerCapacity(let reported) { XCTAssertEqual(reported, 100_000) }
+            maximum += 1; status = "variable"
+            try await client.startMaker(minimumSat: 100_000, feeSat: 100, authorization: auth)
+            XCTAssertEqual(starts, 1)
+            guaranteed = maximum; status = "ready"; code = 503
+            do { try await client.startMaker(minimumSat: 100_000, feeSat: 100, authorization: auth); XCTFail("Offline preflight") } catch {}
+            XCTAssertEqual(starts, 1)
+            code = 200; status = "malformed"
+            do { try await client.startMaker(minimumSat: 100_000, feeSat: 100, authorization: auth); XCTFail("Malformed preflight") } catch {}
+            XCTAssertEqual(starts, 1)
+            if paired {
+                code = 404
+                do { try await client.startMaker(minimumSat: 100_000, feeSat: 100, authorization: auth); XCTFail("Capable proxy 404") } catch {}
+                XCTAssertEqual(starts, 1)
+                code = 200; status = "unsupported"
+                let legacy = try await client.makerCapacity(minimumSat: 100_000, feeSat: 100, authorization: auth)
+                XCTAssertNil(legacy)
+            }
+        }
     }
     func testDiscardRejectsSubmittedPaymentsAndDoesNotRetryLostResponse() async throws {
         let auth = try JoinBlaketAuthorization(wallet: "fixture.jmdat", token: "synthetic-token"), id = String(repeating: "a", count: 64)
@@ -528,6 +574,59 @@ final class JoinBlaketTests: XCTestCase {
         try value.validate(amount:100000, now:now)
         XCTAssertThrowsError(try value.validate(amount:200000, now:now))
         XCTAssertTrue(value.summary(now:Date(timeIntervalSince1970:Double(now+121))).contains("stale"))
+    }
+    func testMakerListingRequiresCurrentAuthenticatedNicknameAndFullBook() async throws {
+        let now = Int64(Date().timeIntervalSince1970)
+        let pair = try JoinBlaketPairing(text: pairingText())
+        let url = Bundle.module.url(forResource: "jars-orderbook", withExtension: "json", subdirectory: "Fixtures")!
+        let cases = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [[String: Any]]
+        var book = cases[0]["value"] as! [String: Any]
+        book["fetched_at"] = now; book["book_updated_at"] = now
+        // This counterparty is outside the comparison amount and sorts last without ownership.
+        let nickname = "J5SyntheticC"
+        var session: [String: Any] = ["session": true, "wallet_name": pair.wallet, "maker_running": true,
+            "rescanning": false, "coinjoin_in_process": false, "nickname": nickname]
+        func json(_ object: [String: Any]) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        }
+        for paired in [false, true] {
+            let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [JamStub.self]
+            let client = try JoinBlaketClient(connection: pair.connection, configuration: config, pairing: paired ? pair : nil)
+            var operations: [String] = []
+            JamStub.route = { request in
+                let op: String
+                if paired {
+                    let fields = try! JSONSerialization.jsonObject(with: JamStub.bodies.last!) as! [String: Any]
+                    op = fields["operation"] as! String
+                } else {
+                    XCTAssertEqual(request.httpMethod, "GET")
+                    op = request.url!.path == "/api/v1/session" ? "status" : "market"
+                }
+                operations.append(op)
+                return (200, try! json(op == "status" ? session : book))
+            }
+            let snapshot = try await client.marketWithSession(amount: 50_000, authorization: pair.authorization())
+            XCTAssertEqual(operations, ["status", "market"])
+            XCTAssertEqual(snapshot.session.makerNickname, nickname)
+            XCTAssertEqual(snapshot.session.offerStatus(in: snapshot.market), "Your offer is listed in this snapshot.")
+            XCTAssertEqual(snapshot.market.visibleOffers(eligibleOnly: false, largestFirst: false, pinning: nickname).first?.maker, nickname)
+            XCTAssertFalse(snapshot.market.visibleOffers(eligibleOnly: true, largestFirst: false, pinning: nickname).contains { $0.maker == nickname })
+            XCTAssertEqual(snapshot.session.offerStatus(in: snapshot.market, now: Date(timeIntervalSince1970: Double(now + 121))),
+                           "Refresh the order book to check your offer.")
+        }
+        func status() throws -> JoinBlaketSession {
+            try JSONDecoder().decode(JoinBlaketSession.self, from: JSONSerialization.data(withJSONObject: session))
+        }
+        let sample = try JSONDecoder().decode(JoinBlaketMarket.self, from: JSONSerialization.data(withJSONObject: book))
+        session["nickname"] = nickname.lowercased()
+        XCTAssertTrue(try status().offerStatus(in: sample)?.contains("has not appeared") == true)
+        session.removeValue(forKey: "nickname")
+        XCTAssertTrue(try status().offerStatus(in: sample)?.contains("hasn’t reported") == true)
+        session["nickname"] = nickname + "\n"
+        XCTAssertNil(try status().makerNickname)
+        session["nickname"] = nickname; session["maker_running"] = false
+        XCTAssertNil(try status().makerNickname)
+        XCTAssertNil(try status().offerStatus(in: sample))
     }
     func testMakerReadinessMatchesSharedCases() throws {
         struct Case: Decodable {

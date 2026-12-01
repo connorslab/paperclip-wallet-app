@@ -90,9 +90,10 @@ internal class JoinBlaketPairing private constructor(val endpoint: String, val w
 			parts.size == 6 && parts.take(5) == listOf("wallet", wallet, "address", "timelock", "new") && body == null -> {
 				JoinBlaketBond.validate(parts[5]); fields.put("operation", "bond_address").put("lock_month", parts[5])
 			}
-			path == prefix + "maker/start" && body != null -> {
+			path in setOf(prefix + "maker/start", prefix + "paperclip/maker-capacity") && body != null -> {
 				require(body.getString("txfee") == "0")
-				fields.put("operation", "start_maker").put("minimum_sat", body.getString("minsize").toLong())
+				fields.put("operation", if (path == prefix + "maker/start") "start_maker" else "maker_capacity")
+					.put("minimum_sat", body.getString("minsize").toLong())
 				if (body.getString("ordertype") == "sw0reloffer") {
 					val rate = body.getString("cjfee_r")
 					require(rate in JoinBlaketMakerFee.rates && body.getString("cjfee_a") == "0")
@@ -274,7 +275,7 @@ internal class JoinBlaketClient internal constructor(
 						val result = response.use {
 							require(pairing == null || it.code != 401) { "Check Jars on your Paperclip host. If Jam locked or restarted, unlock it there and create a new pairing. Check status before retrying an action." }
 							require(it.code != 401) { "Unlock your JoinBlaket wallet again to continue" }
-							require(it.isSuccessful) { "JoinBlaket request failed (HTTP ${it.code}). Check its current status before retrying an action." }
+							if (!it.isSuccessful) throw JoinBlaketHttpError(it.code)
 							val source = it.body?.source() ?: error("Empty JoinBlaket response")
 							require(!source.request(4L * 1024 * 1024 + 1)) { "JoinBlaket response too large" }
 							JSONObject(source.readUtf8())
@@ -340,10 +341,10 @@ internal class JoinBlaketClient internal constructor(
 		return result
 	}
 
-	suspend fun market(amount: Long, authorization: JoinBlaketAuthorization): JoinBlaketMarket {
+	suspend fun market(amount: Long, authorization: JoinBlaketAuthorization): Pair<JSONObject, JoinBlaketMarket> {
 		require(amount in 27_300..2_100_000_000_000_000L)
-		status(authorization)
-		return JoinBlaketMarket.parse(request(listOf("paperclip", "market", amount.toString()), authorization), amount)
+		val current = status(authorization)
+		return current to JoinBlaketMarket.parse(request(listOf("paperclip", "market", amount.toString()), authorization), amount)
 	}
 	val canDiscardReviews: Boolean get() = pairing == null || pairing.canSend
 	val isPaired: Boolean get() = pairing != null
@@ -358,16 +359,35 @@ internal class JoinBlaketClient internal constructor(
 		return result
 	}
 
-	suspend fun startMaker(minimumSat: Long, feeSat: Long, authorization: JoinBlaketAuthorization, relativeFee: String? = null) {
+	private fun makerTerms(minimumSat: Long, feeSat: Long, relativeFee: String?): JSONObject {
 		require(if (relativeFee == null) feeSat in JoinBlaketMakerFee.fixed else relativeFee in JoinBlaketMakerFee.rates && feeSat == 0L) { "Choose a supported maker fee" }
 		require(minimumSat in 27_300..2_100_000_000_000_000L && feeSat in 0 until minimumSat) { "Review the maker amount and fee" }
+		return JSONObject().put("txfee", "0").put("cjfee_a", feeSat.toString()).put("cjfee_r", relativeFee ?: "0")
+			.put("ordertype", if (relativeFee == null) "sw0absoffer" else "sw0reloffer").put("minsize", minimumSat.toString())
+	}
+	suspend fun makerCapacity(minimumSat: Long, feeSat: Long, authorization: JoinBlaketAuthorization, relativeFee: String? = null): JoinBlaketMakerCapacity? {
+		val terms = makerTerms(minimumSat, feeSat, relativeFee)
+		val current = status(authorization)
+		if (isPaired && current.opt("maker_capacity_check") != true) return null
+		val result = try {
+			request(listOf("wallet", authorization.wallet, "paperclip", "maker-capacity"), authorization, terms)
+		} catch (e: JoinBlaketHttpError) {
+			if (!isPaired && e.status in setOf(404,405)) return null
+			throw e
+		}
+		if (result.opt("status") == "unsupported" && isPaired && result.length() == 1) return null
+		return JoinBlaketMakerCapacity.parse(result, authorization.wallet, minimumSat)
+	}
+	suspend fun startMaker(minimumSat: Long, feeSat: Long, authorization: JoinBlaketAuthorization, relativeFee: String? = null) {
+		val terms = makerTerms(minimumSat, feeSat, relativeFee)
 		val current = status(authorization)
 		require(!current.getBoolean("maker_running") && !current.getBoolean("coinjoin_in_process") && !current.getBoolean("rescanning")) { "Wait for the current Jam operation to finish" }
-		request(listOf("wallet", authorization.wallet, "maker", "start"), authorization,
-			JSONObject().put("txfee", "0").put("cjfee_a", feeSat.toString()).put("cjfee_r", relativeFee ?: "0")
-				.put("ordertype", if (relativeFee == null) "sw0absoffer" else "sw0reloffer").put("minsize", minimumSat.toString()))
+		request(listOf("wallet", authorization.wallet, "maker", "start"), authorization, terms)
 	}
 	suspend fun stopMaker(authorization: JoinBlaketAuthorization) {
 		request(listOf("wallet", authorization.wallet, "maker", "stop"), authorization)
 	}
 }
+
+internal class JoinBlaketHttpError(val status: Int) :
+	IllegalArgumentException("JoinBlaket request failed (HTTP $status). Check its current status before retrying an action.")

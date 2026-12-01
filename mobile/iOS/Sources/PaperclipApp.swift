@@ -22,9 +22,9 @@ import PaperclipMobile
                 if ProcessInfo.processInfo.arguments.contains("-build61-preview") { Build61Preview() }
                 else if ProcessInfo.processInfo.arguments.contains("-coinjoin-layout-test") {
                     CoinjoinLayoutTestView()
-                } else { WalletView().environmentObject(store).environmentObject(maintenance) }
+                } else { WalletView(walletUnlocked: !lockEnabled || lock.unlocked).environmentObject(store).environmentObject(maintenance) }
                 #else
-                WalletView().environmentObject(store).environmentObject(maintenance)
+                WalletView(walletUnlocked: !lockEnabled || lock.unlocked).environmentObject(store).environmentObject(maintenance)
                 #endif
                 if store.hasWallet && lockEnabled && !lock.unlocked {
                     VStack(spacing: 24) {
@@ -81,6 +81,7 @@ import PaperclipMobile
 }
 
 struct WalletView: View {
+    var walletUnlocked = true
     @EnvironmentObject var store: WalletStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private enum Tab: Hashable { case wallet, lightning, jars, activity, settings }
@@ -97,7 +98,7 @@ struct WalletView: View {
                         .tabItem { Label("Wallet", systemImage: "wallet.pass") }.tag(Tab.wallet)
                     NavigationStack { LightningView() }
                         .tabItem { Label("Lightning", systemImage: "bolt.fill") }.tag(Tab.lightning)
-                    NavigationStack { JoinBlaketView() }
+                    NavigationStack { JoinBlaketView(connectionActive: walletUnlocked && selectedTab == .jars) }
                         .tabItem { Label("Jars", image: "JarIcon") }.tag(Tab.jars)
                     ZStack { NavigationStack { ActivityView() }.id(store.walletID) }
                         .tabItem { Label("Activity", systemImage: "clock.arrow.circlepath") }.tag(Tab.activity)

@@ -128,7 +128,14 @@ private struct JarsSendView: View {
     @Published var wallets: [String] = []
     @Published var selectedWallet = ""
     @Published var jars: [JoinBlaketJar] = []
-    @Published var session: JoinBlaketSession?
+    @Published var session: JoinBlaketSession? {
+        didSet { statusCheckedAt = session == nil ? nil : Date() }
+    }
+    @Published var statusCheckedAt: Date?
+    func hasCurrentMakerStatus(at date: Date) -> Bool {
+        guard let statusCheckedAt else { return false }
+        return (-30...120).contains(date.timeIntervalSince(statusCheckedAt))
+    }
     @Published var busy = false
     @Published var message: String?
     @Published var address: String?
@@ -145,6 +152,34 @@ private struct JarsSendView: View {
     @Published var pairingStartingTor = false
     @Published var paired = false
     @Published var canSend = true
+    @Published private(set) var savedPairing = false
+    private var attemptedRestore = false
+    private var pairingAccount: String {
+#if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-jam-reconnect-test") { return "jars-pairing-relaunch-test" }
+#endif
+        return "jars-pairing-v1"
+    }
+    func restorePairing(retry: Bool = false) async throws {
+        guard session == nil, retry || !attemptedRestore else { return }
+        attemptedRestore = true
+        guard let data = try WalletKeychain.read(pairingAccount) else { savedPairing = false; return }
+        savedPairing = true
+        guard let text = String(data: data, encoding: .utf8), (try? JoinBlaketPairing(text: text)) != nil else {
+            throw WalletFailure(message: "Your saved Jars pairing is invalid or expired. Create a new pairing code on your host.")
+        }
+        try await pair(text, save: false)
+    }
+    func autoRestore() async {
+        guard !attemptedRestore, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do { try await restorePairing() }
+        catch {
+            if Task.isCancelled { attemptedRestore = false }
+            else { message = error.localizedDescription }
+        }
+    }
     func pair(_ text: String, save: Bool = true) async throws {
         let pairing = try JoinBlaketPairing(text: text)
         var resolved = pairing.connection
@@ -157,13 +192,15 @@ private struct JarsSendView: View {
         let auth = try pairing.authorization()
         let current = try await candidate.status(auth)
         let snapshot = try await Self.inventory(candidate.coins(auth))
-        if save { try WalletKeychain.save(Data(text.utf8), account: "jars-pairing-v1") }
+        try Task.checkCancellation()
+        if save { try WalletKeychain.save(Data(text.utf8), account: pairingAccount); savedPairing = true }
         client = candidate; authorization = auth; selectedWallet = pairing.wallet
         session = current; jars = snapshot.jars; coins = snapshot.coins; paired = true; canSend = pairing.canSend; needsRefresh = false
         address = nil; bondInventory = nil
     }
     func forgetPairing() throws {
-        try WalletKeychain.delete("jars-pairing-v1")
+        try WalletKeychain.delete(pairingAccount)
+        savedPairing = false; attemptedRestore = true
         client = nil; authorization = nil; session = nil; jars = []; coins = []; paired = false; canSend = true
         selectedWallet = ""; wallets = []; address = nil; bondInventory = nil
     }
@@ -189,6 +226,7 @@ private struct JarsSendView: View {
     func refresh() async throws {
         guard let client, let authorization else { return }
         needsRefresh = true
+        statusCheckedAt = nil
         let revision = authorizationRevision
         let current = try await client.status(authorization)
         let snapshot = try await Self.inventory(client.coins(authorization))
@@ -221,7 +259,7 @@ private struct JarsSendView: View {
         guard let client, let authorization else { throw JoinBlaketError.sessionExpired }
         return try await client.checkPayment(id: id, authorization: authorization)
     }
-    func market(_ amount: UInt64) async throws -> JoinBlaketMarket {
+    func market(_ amount: UInt64) async throws -> (session: JoinBlaketSession, market: JoinBlaketMarket) {
 #if DEBUG
         if previewOnly {
             let now = Int64(Date().timeIntervalSince1970)
@@ -233,11 +271,12 @@ private struct JarsSendView: View {
             let data = try JSONSerialization.data(withJSONObject: ["amount_sat": amount, "fetched_at": now, "book_updated_at": now, "status": "fresh", "maker_count": 6, "median_fee_sat": "100", "offers": rows, "excluded_offer_count": 0])
             let value = try JSONDecoder().decode(JoinBlaketMarket.self, from: data)
             try value.validate(amount: amount)
-            return value
+            guard let session else { throw JoinBlaketError.sessionExpired }
+            return (session, value)
         }
 #endif
         guard !previewOnly, let client, let authorization else { throw JoinBlaketError.sessionExpired }
-        return try await client.market(amount: amount, authorization: authorization)
+        return try await client.marketWithSession(amount: amount, authorization: authorization)
     }
     func prepareSend(_ draft: JoinBlaketSendDraft) async throws -> JoinBlaketSendReview {
         guard !previewOnly, canSend, let client, let authorization else { throw JoinBlaketError.sessionExpired }
@@ -271,9 +310,14 @@ private struct JarsSendView: View {
     func maker(start: Bool, minimum: UInt64, fee: UInt64, relativeFee: String? = nil) async throws {
         guard let client, let authorization else { return }
         needsRefresh = true
+        statusCheckedAt = nil
         if start { try await client.startMaker(minimumSat: minimum, feeSat: fee, authorization: authorization, relativeFee: relativeFee) }
         else { try await client.stopMaker(authorization: authorization) }
         try await refresh()
+    }
+    func makerCapacity(minimum: UInt64, fee: UInt64, relativeFee: String?) async throws -> JoinBlaketMakerCapacity? {
+        guard let client, let authorization else { throw JoinBlaketError.sessionExpired }
+        return try await client.makerCapacity(minimumSat: minimum, feeSat: fee, authorization: authorization, relativeFee: relativeFee)
     }
 #if DEBUG
     private var previewRecoveryChecks = 0
@@ -299,16 +343,25 @@ private struct JarsSendView: View {
         ]
         let snapshot = try await Self.inventory(JSONSerialization.data(withJSONObject: ["utxos": rows]))
         jars = snapshot.jars; coins = snapshot.coins
-        session = try JSONDecoder().decode(JoinBlaketSession.self, from: Data("{\"session\":true,\"maker_running\":false,\"coinjoin_in_process\":false,\"wallet_name\":\"fixture\",\"rescanning\":false}".utf8))
+        let makerPreview = ProcessInfo.processInfo.arguments.contains("-jam-maker-listing-preview")
+        session = try JSONDecoder().decode(JoinBlaketSession.self, from: JSONSerialization.data(withJSONObject: [
+            "session": true, "maker_running": makerPreview, "nickname": "J5Synthetic11",
+            "coinjoin_in_process": false, "wallet_name": selectedWallet, "rescanning": false]))
     }
 #endif
 }
 
 struct JoinBlaketView: View {
+    var connectionActive = true
     private enum MakerPage: String, Hashable {
         case settings = "Maker settings", market = "Order book", bond = "Fidelity bond", guide = "How earning works"
     }
     @State private var makerPage: MakerPage?
+    @State private var editTerms = false
+    @State private var reviewedCapacity: JoinBlaketMakerCapacity?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var overviewVisible = false
+    @State private var visibleTool: MakerPage?
     private struct SendContext: Identifiable {
         let id = UUID()
         let jar: JoinBlaketJar
@@ -329,8 +382,10 @@ struct JoinBlaketView: View {
     @State private var relativeRate = "0.00005"
     @State private var comparisonAmount = "100000"
     @State private var market: JoinBlaketMarket?
+    @State private var marketNickname: String?
     @State private var marketUnavailable = false
     @State private var confirmMaker = false
+    @State private var reviewingStop = false
     @State private var showPayments = false
     @State private var bondJar: UInt8?
     @State private var bondInputs: Set<String> = []
@@ -362,11 +417,35 @@ struct JoinBlaketView: View {
                 if let message = model.message { Text(message).font(.subheadline).textSelection(.enabled) }
             }.walletPageContent()
         }.walletPageBackground().navigationTitle("Jars").navigationBarTitleDisplayMode(.inline)
+            .onAppear { overviewVisible = true; refreshConnectedJars() }
+            .onDisappear { overviewVisible = false }
+            .task(id: shouldRestore) {
+                if shouldRestore { await model.autoRestore() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard !model.previewOnly else { return }
+                if phase == .background {
+                    model.statusCheckedAt = nil
+                    market = nil; marketNickname = nil; marketUnavailable = false
+                } else if phase == .active {
+                    if visibleTool == .market { refreshMarket() }
+                    else if overviewVisible || visibleTool != nil { refreshConnectedJars() }
+                }
+            }
+            .onChange(of: connectionActive) { _, active in
+                if active && scenePhase == .active {
+                    if visibleTool == .market { refreshMarket() } else { refreshConnectedJars() }
+                }
+            }
             .onChange(of: comparisonAmount) { _, _ in market = nil; marketUnavailable = false }
             .onChange(of: model.connection.endpoint) { _, _ in closeSessionPages() }
             .onChange(of: model.selectedWallet) { _, _ in closeSessionPages() }
             .onChange(of: model.authorizationRevision) { _, _ in closeSessionPages() }
-            .onChange(of: makerPage) { _, _ in confirmMaker = false }
+            .onChange(of: makerPage) { _, _ in confirmMaker = false; reviewedCapacity = nil; editTerms = false }
+            .onChange(of: minimum) { _, _ in reviewedCapacity = nil }
+            .onChange(of: relativeMode) { _, _ in reviewedCapacity = nil }
+            .onChange(of: relativeRate) { _, _ in reviewedCapacity = nil }
+            .onChange(of: makerFee) { _, _ in reviewedCapacity = nil }
             .disabled(model.busy)
             .navigationDestination(item: $makerPage) { toolPage($0) }
             .sheet(item: $sendContext, onDismiss: { if openSendActivity { openSendActivity = false; showPayments = true } }) { context in
@@ -387,6 +466,16 @@ struct JoinBlaketView: View {
             }
 #if DEBUG
             .task {
+#if targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-jam-reconnect-test"),
+                   let text = ProcessInfo.processInfo.environment["PAPERCLIP_SYNTHETIC_PAIRING"] {
+                    // Isolate the simulator's test account. The real verification button saves it.
+                    do {
+                        try model.forgetPairing()
+                        pairingReview = try JoinBlaketPairing(text: text); pairingText = text
+                    } catch { model.message = error.localizedDescription }
+                }
+#endif
                 if ProcessInfo.processInfo.arguments.contains("-joinblaket-preview") {
                     do {
                         try await model.preview()
@@ -405,6 +494,17 @@ struct JoinBlaketView: View {
         makerPage = nil; market = nil; marketUnavailable = false
         bondJar = nil; bondInputs.removeAll()
         confirmMaker = false
+    }
+    private func refreshConnectedJars() {
+        guard connectionActive, !model.previewOnly, model.session != nil, scenePhase == .active else { return }
+        model.perform { try await model.refresh() }
+    }
+    private var shouldRestore: Bool {
+#if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-build61-preview") &&
+           !ProcessInfo.processInfo.arguments.contains("-jam-reconnect-test") { return false }
+#endif
+        return connectionActive && scenePhase == .active && overviewVisible && model.session == nil
     }
     private var discardAction: ((String) async throws -> JoinBlaketPayment)? {
         guard model.canSend else { return nil }
@@ -458,11 +558,7 @@ struct JoinBlaketView: View {
     }
     private var makerSection: some View {
         WalletSection("Earn with your jars") {
-            HStack {
-                Label(model.session?.maker_running == true ? "Maker running" : "Maker paused", systemImage: model.session?.maker_running == true ? "checkmark.circle.fill" : "pause.circle")
-                Spacer()
-                Text("Server").font(.caption).foregroundStyle(PaperclipTheme.muted)
-            }
+            makerStatus
             if model.session?.maker_running != true {
                 Text(makerReadiness.nextStep).font(.subheadline).foregroundStyle(PaperclipTheme.muted)
             }
@@ -473,6 +569,23 @@ struct JoinBlaketView: View {
             makerRoute(.bond, subtitle: "Choose jar coins and an unlock date", icon: "lock.shield")
             Divider()
             makerRoute(.guide, subtitle: "A short guide to earning", icon: "questionmark.circle")
+        }
+    }
+    private var makerStatus: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { context in
+            VStack(alignment: .leading, spacing: 6) {
+                if !model.hasCurrentMakerStatus(at: context.date) {
+                    Label("Maker status needs refresh", systemImage: "arrow.clockwise")
+                } else if let session = model.session, session.maker_running {
+                    Label("Maker service running", systemImage: "server.rack")
+                    let checked = marketNickname == session.makerNickname ? market : nil
+                    if let text = session.offerStatus(in: checked, failed: marketUnavailable, now: context.date) {
+                        Text(text).font(.subheadline).foregroundStyle(PaperclipTheme.muted)
+                    }
+                } else {
+                    Label("Maker paused", systemImage: "pause.circle")
+                }
+            }
         }
     }
     private func makerRoute(_ page: MakerPage, subtitle: String, icon: String) -> some View {
@@ -503,56 +616,97 @@ struct JoinBlaketView: View {
                 }.walletPageContent()
             }.walletPageBackground().navigationTitle(page.rawValue).navigationBarTitleDisplayMode(.inline)
                 .onAppear {
-                    if (page == .settings || page == .bond) && !model.previewOnly {
-                        model.perform { try await model.refresh() }
+                    visibleTool = page
+                    if page == .market {
+                        refreshMarket()
+                    } else if page == .settings || page == .bond {
+                        refreshConnectedJars()
                     }
                 }
+                .onDisappear { if visibleTool == page { visibleTool = nil } }
                 .disabled(model.busy)
-                .confirmationDialog(model.session?.maker_running == true ? "Stop your server’s maker?" : "Start making on your Jam server?", isPresented: $confirmMaker) {
-                    Button(model.session?.maker_running == true ? "Stop maker" : "Start maker") {
-                        model.perform { try await model.maker(start: model.session?.maker_running != true, minimum: UInt64(minimum) ?? 0, fee: relativeMode ? 0 : (UInt64(makerFee) ?? 0), relativeFee: relativeMode ? relativeRate : nil) }
+                .confirmationDialog(reviewingStop ? "Stop your server’s maker?" : "Start making on your Jam server?", isPresented: $confirmMaker) {
+                    Button(reviewingStop ? "Stop maker" : "Start maker") {
+                        model.perform {
+                            market = nil; marketNickname = nil; marketUnavailable = false
+                            try await model.maker(start: !reviewingStop, minimum: UInt64(minimum) ?? 0, fee: relativeMode ? 0 : (UInt64(makerFee) ?? 0), relativeFee: relativeMode ? relativeRate : nil)
+                        }
                     }
                 } message: {
-                    Text(model.session?.maker_running == true ? "Existing CoinJoins may need to finish before the maker stops." : "Minimum CoinJoin: \(minimum) sats. Your fee: \(relativeMode ? JoinBlaketMakerFee.label(relativeRate) + " of the CoinJoin amount" : makerFee + " sats per CoinJoin"). Mining fee contribution: 0 sats. The maker uses eligible Jam jars and keeps running when Paperclip closes.")
+                    Text(reviewingStop ? "Existing CoinJoins may need to finish before the maker stops." : "Minimum \(minimum) sats · \(offerFee). Mining contribution 0 sats. " + (reviewedCapacity?.guidance ?? legacyCapacityGuidance))
                 }
         }
     }
     private var makerSettings: some View {
         WalletSection("Your maker offer") {
-            if model.session?.maker_running != true {
-                amountField("Minimum CoinJoin", text: $minimum, accessibility: "Minimum CoinJoin (sats)")
-                Text("Maker minimum: 27,300 sats or more. You can fund a bond separately.").font(.caption).foregroundStyle(PaperclipTheme.muted)
-                Picker("Maker fee type", selection: $relativeMode) {
-                    Text("Fixed sats").tag(false); Text("Percentage").tag(true)
-                }.pickerStyle(.segmented)
-                if relativeMode {
-                    LabeledContent("Your fee") {
-                        Picker("Your fee", selection: $relativeRate) {
-                            ForEach(JoinBlaketMakerFee.rates, id: \.self) { Text(JoinBlaketMakerFee.label($0)).tag($0) }
-                        }.pickerStyle(.menu).labelsHidden()
-                    }
-                    Text(JoinBlaketMakerFee.example(relativeRate)).font(.caption).foregroundStyle(PaperclipTheme.muted)
-                } else {
-                    LabeledContent("Your fee") {
-                        Picker("Your fee per CoinJoin", selection: $makerFee) {
-                            ForEach(JoinBlaketMakerFee.fixed, id: \.self) { Text("\($0) sats").tag(String($0)) }
-                        }.pickerStyle(.menu).labelsHidden()
-                    }
-                }
-                Text("Your fee is paid to you when selected. Earnings are not guaranteed.").font(.caption).foregroundStyle(PaperclipTheme.muted)
-                Text(makerReadiness.nextStep).font(.subheadline).foregroundStyle(makerReadiness.canStart ? PaperclipTheme.muted : PaperclipTheme.orange)
-                DisclosureGroup("Setup checks · \(makerReadiness.completedChecks) of 6") { makerChecklist }
-                if !model.previewOnly { Button("Refresh setup checks") { model.perform { try await model.refresh() } } }
-                Button("Set up a fidelity bond") { makerPage = .bond }.accessibilityIdentifier("maker-open-bond")
+            if model.session?.maker_running == true {
+                makerStatus
+                if !model.previewOnly { Button("Refresh maker status", action: refreshConnectedJars) }
             }
-            if model.session?.maker_running == true && model.needsRefresh { Text("Refresh maker status before continuing.").font(.subheadline) }
-            Button(model.session?.maker_running == true ? "Stop maker" : "Review maker setup") { confirmMaker = true }
-            .buttonStyle(WalletPrimaryButtonStyle())
-            .disabled(model.previewOnly || model.needsRefresh || (model.session?.maker_running != true && !makerReadiness.canStart))
+            if model.session?.maker_running != true {
+                LabeledContent("Minimum CoinJoin", value: "\((UInt64(minimum) ?? 0).formatted()) sats")
+                LabeledContent("Maker fee", value: offerFee)
+                DisclosureGroup("Edit maker terms", isExpanded: $editTerms) { makerTerms }
+                if let capacity = reviewedCapacity {
+                    Text(capacity.guidance).font(.subheadline).foregroundStyle(capacity.status == .insufficient ? PaperclipTheme.orange : PaperclipTheme.muted)
+                } else {
+                    Text(makerReadiness.nextStep).font(.subheadline).foregroundStyle(PaperclipTheme.muted)
+                }
+                if model.paired && model.session?.maker_capacity_check != true {
+                    Text(legacyCapacityGuidance).font(.caption).foregroundStyle(PaperclipTheme.muted)
+                }
+                DisclosureGroup("Setup checks · \(makerReadiness.completedChecks) of 6") {
+                    makerChecklist
+                    if !model.previewOnly { Button("Refresh setup checks", action: refreshConnectedJars) }
+                }
+                if !makerReadiness.bond {
+                    Button("Set up a fidelity bond") { makerPage = .bond }.accessibilityIdentifier("maker-open-bond")
+                }
+            }
+            if model.session?.maker_running == true || makerReadiness.canStart {
+                Button(model.session?.maker_running == true ? "Stop maker" : "Review maker setup", action: reviewMaker)
+                    .buttonStyle(WalletPrimaryButtonStyle()).disabled(model.previewOnly || model.needsRefresh)
+            }
+        }
+    }
+    private var legacyCapacityGuidance: String {
+        "This host checks capacity at startup. Keep your minimum below one jar’s available amount after 27,301 sats for change. Apricot deposits can count separately."
+    }
+    private var offerFee: String { relativeMode ? JoinBlaketMakerFee.label(relativeRate) + " per CoinJoin" : makerFee + " sats per CoinJoin" }
+    private func reviewMaker() {
+        reviewingStop = model.session?.maker_running == true
+        if reviewingStop { confirmMaker = true; return }
+        model.perform {
+            reviewedCapacity = nil
+            let capacity = try await model.makerCapacity(minimum: UInt64(minimum) ?? 0, fee: relativeMode ? 0 : UInt64(makerFee) ?? 0, relativeFee: relativeMode ? relativeRate : nil)
+            reviewedCapacity = capacity
+            if capacity?.status != .insufficient { confirmMaker = true }
+        }
+    }
+    @ViewBuilder private var makerTerms: some View {
+        amountField("Minimum CoinJoin", text: $minimum, accessibility: "Minimum CoinJoin (sats)")
+        Text("Maker minimum: 27,300 sats or more. You can fund a bond separately.").font(.caption).foregroundStyle(PaperclipTheme.muted)
+        Picker("Maker fee type", selection: $relativeMode) {
+            Text("Fixed sats").tag(false); Text("Percentage").tag(true)
+        }.pickerStyle(.segmented)
+        if relativeMode {
+            LabeledContent("Your fee") {
+                Picker("Your fee", selection: $relativeRate) {
+                    ForEach(JoinBlaketMakerFee.rates, id: \.self) { Text(JoinBlaketMakerFee.label($0)).tag($0) }
+                }.pickerStyle(.menu).labelsHidden()
+            }
+            Text(JoinBlaketMakerFee.example(relativeRate)).font(.caption).foregroundStyle(PaperclipTheme.muted)
+        } else {
+            LabeledContent("Your fee") {
+                Picker("Your fee per CoinJoin", selection: $makerFee) {
+                    ForEach(JoinBlaketMakerFee.fixed, id: \.self) { Text("\($0) sats").tag(String($0)) }
+                }.pickerStyle(.menu).labelsHidden()
+            }
         }
     }
     private func marketSettings(_ proxy: ScrollViewProxy) -> some View {
         WalletSection("Order book") {
+            makerStatus
             amountField("CoinJoin amount", text: $comparisonAmount, accessibility: "Compare CoinJoin amount (sats)")
             Text("Maker fees only · mining fees excluded.").font(.caption)
             TimelineView(.periodic(from: .now, by: 15)) { context in
@@ -560,19 +714,38 @@ struct JoinBlaketView: View {
             }
             if let market { Text("Fetched \(Date(timeIntervalSince1970: Double(market.fetched_at)), style: .time)").font(.caption).foregroundStyle(PaperclipTheme.muted) }
             if marketUnavailable { Text("Order book unavailable. Your selected fee is unchanged.").font(.caption) }
-            Button("Refresh order book") { model.perform {
-                let requestedAmount = comparisonAmount
-                let revision = model.authorizationRevision
-                market = nil; marketUnavailable = false
-                do {
-                    let result = try await model.market(UInt64(requestedAmount) ?? 0)
-                    if comparisonAmount == requestedAmount && revision == model.authorizationRevision { market = result }
-                } catch { if comparisonAmount == requestedAmount && revision == model.authorizationRevision { marketUnavailable = true } }
-            } }
+            Button("Refresh order book", action: refreshMarket)
             DisclosureGroup("About this order book") {
                 Text("Your host’s snapshot of supported offers. The median uses one lowest eligible offer per verified bonded maker. Offers can change; browsing never changes your maker settings.").font(.caption).foregroundStyle(PaperclipTheme.muted)
             }
-            if let market { JarsOrderBookRows(market: market, pageChanged: { proxy.scrollTo("jars-orderbook-top", anchor: .top) }).id(market.fetched_at) }
+            if let market {
+                JarsOrderBookRows(market: market,
+                                  nickname: marketNickname == model.session?.makerNickname ? marketNickname : nil,
+                                  pageChanged: { proxy.scrollTo("jars-orderbook-top", anchor: .top) }).id(market.fetched_at)
+            }
+        }
+    }
+    private func refreshMarket() {
+        guard connectionActive, scenePhase == .active else { return }
+        model.perform {
+            let requestedAmount = comparisonAmount
+            let revision = model.authorizationRevision
+            market = nil; marketUnavailable = false; marketNickname = nil
+            guard let amount = UInt64(requestedAmount), (27_300...2_100_000_000_000_000).contains(amount) else {
+                model.message = "Choose a comparison amount of at least 27,300 sats."
+                return
+            }
+            do {
+                let result = try await model.market(amount)
+                guard comparisonAmount == requestedAmount && revision == model.authorizationRevision else { return }
+                model.session = result.session
+                marketNickname = result.session.makerNickname
+                market = result.market
+            } catch {
+                if comparisonAmount == requestedAmount && revision == model.authorizationRevision {
+                    marketUnavailable = true; model.statusCheckedAt = nil
+                }
+            }
         }
     }
     private var makerGuide: some View {
@@ -620,7 +793,7 @@ struct JoinBlaketView: View {
     }
 
     private var pairingSetup: some View {
-        WalletSection("Pair with your server") {
+        WalletSection(model.savedPairing && pairingReview == nil ? "Saved Jars connection" : "Pair with your server") {
             if let review = pairingReview {
                 Text("Server").font(.caption).foregroundStyle(PaperclipTheme.muted)
                 Text(review.endpoint).font(.subheadline).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -633,22 +806,27 @@ struct JoinBlaketView: View {
                 }.buttonStyle(WalletPrimaryButtonStyle())
                 Button("Cancel") { pairingText = ""; pairingReview = nil }.frame(maxWidth: .infinity)
             } else {
-                Text("On your host, open Jars → Pair a phone → Tor. Scan the private code to connect from anywhere. Tor starts automatically.").font(.subheadline).foregroundStyle(PaperclipTheme.muted)
-                Button("Scan pairing code") { scanningPairing = true }.buttonStyle(WalletPrimaryButtonStyle())
-                SecureField("Paste pairing code", text: $pairingText).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("Review connection") {
-                    do { pairingText = pairingText.trimmingCharacters(in: .whitespacesAndNewlines); pairingReview = try JoinBlaketPairing(text: pairingText) }
-                    catch { model.message = "Pairing is invalid or expired. Create a new code on your host." }
-                }.disabled(pairingText.isEmpty)
-                Button("Reconnect saved host") {
-                    model.perform {
-                        guard let data = try WalletKeychain.read("jars-pairing-v1"), let text = String(data: data, encoding: .utf8) else { throw WalletFailure(message: "No saved Jars pairing on this device.") }
-                        try await model.pair(text, save: false)
+                if model.savedPairing {
+                    if model.pairingStage != nil {
+                        Text("Reconnecting to your Jars wallet…").font(.subheadline)
+                    } else {
+                        Button("Retry saved connection") { model.perform { try await model.restorePairing(retry: true) } }
+                            .buttonStyle(WalletPrimaryButtonStyle())
+                        DisclosureGroup("Pair with another host") { pairingInputs }
+                        Button("Forget saved connection", role: .destructive) { model.perform { try model.forgetPairing() } }
                     }
-                }
-                Text("Revoke access from your host’s paired-device list. If Jam locks or restarts, unlock it on the host and create a new pairing.").font(.caption).foregroundStyle(PaperclipTheme.muted)
+                } else { pairingInputs }
             }
         }
+    }
+    @ViewBuilder private var pairingInputs: some View {
+        Text("On your host, open Jars → Pair a phone → Tor. Scan the private code to connect from anywhere. Tor starts automatically.").font(.subheadline).foregroundStyle(PaperclipTheme.muted)
+        Button("Scan pairing code") { scanningPairing = true }.buttonStyle(WalletPrimaryButtonStyle())
+        SecureField("Paste pairing code", text: $pairingText).textInputAutocapitalization(.never).autocorrectionDisabled()
+        Button("Review connection") {
+            do { pairingText = pairingText.trimmingCharacters(in: .whitespacesAndNewlines); pairingReview = try JoinBlaketPairing(text: pairingText) }
+            catch { model.message = "Pairing is invalid or expired. Create a new code on your host." }
+        }.disabled(pairingText.isEmpty)
     }
     private var makerReadiness: JoinBlaketMakerReadiness {
         JoinBlaketMakerReadiness(minimum: minimum, fee: relativeMode ? "0" : makerFee, jars: model.jars, session: model.session, needsRefresh: model.needsRefresh, relativeFee: relativeMode ? relativeRate : nil)
@@ -926,17 +1104,18 @@ private struct JoinBlaketRecoveryView: View {
 
 private struct JarsOrderBookRows: View {
     let market: JoinBlaketMarket
+    let nickname: String?
     let pageChanged: () -> Void
     @State private var eligibleOnly = false
     @State private var largestFirst = false
     @State private var page = 0
-    private var rows: [JoinBlaketOffer] { market.visibleOffers(eligibleOnly: eligibleOnly, largestFirst: largestFirst) }
+    private var rows: [JoinBlaketOffer] { market.visibleOffers(eligibleOnly: eligibleOnly, largestFirst: largestFirst, pinning: nickname) }
     var body: some View {
         if market.offers == nil {
             Text("Update your Paperclip host to browse individual offers.").font(.caption)
         } else {
             TimelineView(.periodic(from: .now, by: 15)) { context in
-                if ["fresh", "empty"].contains(market.status), let stamp = market.book_updated_at, Int64(context.date.timeIntervalSince1970) - stamp <= 120 {
+                if market.hasCurrentBook(at: context.date) {
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle("Eligible for this amount", isOn: $eligibleOnly)
                         Picker("Sort offers", selection: $largestFirst) {
@@ -947,7 +1126,10 @@ private struct JarsOrderBookRows: View {
                         if rows.isEmpty { Text("No offers match this filter.").font(.subheadline) }
                         ForEach(Array(rows.dropFirst(page * 10).prefix(10))) { offer in
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(offer.maker).font(.caption.monospaced()).textSelection(.enabled)
+                                HStack {
+                                    Text(offer.maker).font(.caption.monospaced()).textSelection(.enabled)
+                                    if offer.maker == nickname { Text("Your offer").font(.caption.bold()).foregroundStyle(PaperclipTheme.orange) }
+                                }
                                 HStack {
                                     Text(offer.feeLabel).font(.headline)
                                     Spacer()

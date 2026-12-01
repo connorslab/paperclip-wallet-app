@@ -11,6 +11,31 @@ internal object JoinBlaketMakerFee {
 	fun example(rate: String) = rates.indexOf(rate).takeIf { it >= 0 }?.let { "At 1,000,000 sats, your fee is ${perMillion[it]} sats." } ?: "Choose a supported fee."
 }
 
+internal data class JoinBlaketMakerCapacity(val status: String, val maxFillable: Long, val guaranteedMax: Long) {
+	companion object {
+		const val legacyGuidance = "Choose a minimum below one jar’s capacity. Jam reserves 27,301 sats for change. Apricot deposits may count separately."
+
+		fun parse(value: JSONObject, wallet: String, minimum: Long): JoinBlaketMakerCapacity {
+			fun sats(key: String): Long {
+				val number = value.get(key)
+				require(number is Long || number is Int) { "Invalid maker capacity from host" }
+				return (number as Number).toLong().also { require(it in 0..2_100_000_000_000_000L) }
+			}
+			require(value.opt("wallet") == wallet && sats("minimum_sat") == minimum && sats("change_reserve_sat") == 27_301L)
+			sats("eligible_balance_sat")
+			val max = sats("max_fillable_sat"); val guaranteed = sats("guaranteed_max_sat")
+			require(guaranteed <= max)
+			val status = when {
+				max <= minimum -> "insufficient"
+				guaranteed <= minimum -> "variable"
+				else -> "ready"
+			}
+			require(value.opt("status") == status) { "Maker capacity does not match the reviewed minimum" }
+			return JoinBlaketMakerCapacity(status, max, guaranteed)
+		}
+	}
+}
+
 /** Setup guidance; the daemon still validates the offer and bond. */
 internal data class JoinBlaketMakerReadiness(
 	val terms: Boolean, val funds: Boolean, val bond: Boolean, val server: Boolean, val fresh: Boolean, val hasConfirmedFunds: Boolean,
@@ -48,11 +73,12 @@ internal data class JoinBlaketOffer(val id: Int, val maker: String, val fee: Str
 	val feeLabel: String get() = if (relative) JoinBlaketMakerFee.label(fee) else "$fee sats"
 	fun covers(amount: Long) = amount in min..max
 	companion object {
+		val validMaker = Regex("[A-Za-z0-9_-]{1,128}")
 		fun parse(value: JSONObject, amount: Long): JoinBlaketOffer {
 			fun number(key: String): Long { val v = value.get(key); require(v is Int || v is Long); return (v as Number).toLong().also { require(it in 0..2_100_000_000_000_000L) } }
 			val id = number("id"); val maker = value.get("maker"); val fee = value.get("fee")
 			val relative = value.get("relative"); val bonded = value.get("bond_verified")
-			require(id < 10000 && maker is String && maker.matches(Regex("[A-Za-z0-9_-]{1,128}")) && fee is String && relative is Boolean && bonded is Boolean)
+			require(id < 10000 && maker is String && maker.matches(validMaker) && fee is String && relative is Boolean && bonded is Boolean)
 			val min = number("min_sat"); val max = number("max_sat"); val cost = number("fee_sat"); val contribution = number("mining_contribution_sat")
 			require(min <= max)
 			val expected = if (relative) {
@@ -65,8 +91,29 @@ internal data class JoinBlaketOffer(val id: Int, val maker: String, val fee: Str
 	}
 }
 
+internal data class JoinBlaketMakerListing(val nickname: String?, val message: String) {
+	companion object {
+		fun from(session: JSONObject?, market: JoinBlaketMarket?, now: Long): JoinBlaketMakerListing? {
+			if (session?.opt("session") != true || session.opt("maker_running") != true) return null
+			val nickname = (session.opt("nickname") as? String)?.takeIf { it.matches(JoinBlaketOffer.validMaker) }
+			val message = when {
+				nickname == null -> "Your host hasn’t reported a maker nickname yet."
+				market?.hasCurrentRows(now) != true -> "Refresh the order book to check your offer."
+				market.offers.orEmpty().any { it.maker == nickname } -> "Your offer is listed in this snapshot."
+				market.excluded > 0 -> "No matching offer in this snapshot’s supported rows."
+				else -> "Your offer has not appeared in this snapshot."
+			}
+			return JoinBlaketMakerListing(nickname, message)
+		}
+	}
+}
+
 internal data class JoinBlaketMarket(val amount: Long, val fetched: Long, val updated: Long?, val status: String, val makers: Int, val median: String?, val offers: List<JoinBlaketOffer>? = null, val excluded: Int = 0) {
-	fun visibleOffers(eligibleOnly: Boolean, largestFirst: Boolean): List<JoinBlaketOffer> = (offers ?: emptyList()).filter { !eligibleOnly || (it.bonded && it.covers(amount)) }.sortedWith(compareBy<JoinBlaketOffer> { if (largestFirst) -it.max else 0 }.thenBy { it.cost }.thenBy { it.id })
+	fun hasCurrentRows(now: Long) = offers != null && status in setOf("fresh", "empty") && updated != null && updated in (now - 120)..(now + 30)
+	fun visibleOffers(eligibleOnly: Boolean, largestFirst: Boolean, nickname: String? = null) = offers.orEmpty()
+		.filter { !eligibleOnly || (it.bonded && it.covers(amount)) }
+		.sortedWith(compareByDescending<JoinBlaketOffer> { it.maker == nickname }
+			.thenBy { if (largestFirst) -it.max else 0L }.thenBy { it.cost }.thenBy { it.id })
 	fun summary(now: Long = java.time.Instant.now().epochSecond): String {
 		if (status == "stale" || (updated != null && now - updated > 120)) return "Order book is stale. Refresh before comparing fees."
 		if (status == "empty") return "No verified bonded offers cover this amount. No median is available."

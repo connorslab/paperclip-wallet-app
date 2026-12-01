@@ -84,18 +84,51 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 	var message by remember { mutableStateOf<String?>(null) }
 	var minimum by state.minimum
 	var makerFee by state.makerFee
-	var confirmMaker by remember { mutableStateOf(false) }
+	var confirmStopping by remember { mutableStateOf<Boolean?>(null) }
 	var relativeMode by remember { mutableStateOf(false) }
 	var relativeRate by remember { mutableStateOf("0.00005") }
 	var feeMenu by remember { mutableStateOf(false) }
+	var editTerms by remember { mutableStateOf(false) }
+	var makerCapacity by remember(client, authorization, minimum, makerFee, relativeMode, relativeRate) { mutableStateOf<JoinBlaketMakerCapacity?>(null) }
 	var comparisonAmount by remember { mutableStateOf("100000") }
 	var showChecks by remember { mutableStateOf(false) }
 	var makerPage by remember { mutableStateOf<String?>(null) }
 	val showMarket = makerPage == "Order book"
-	var market by remember { mutableStateOf<JoinBlaketMarket?>(null) }
-	var marketUnavailable by remember { mutableStateOf(false) }
+	var market by remember(client, authorization, comparisonAmount) { mutableStateOf<JoinBlaketMarket?>(null) }
+	var marketUnavailable by remember(client, authorization, comparisonAmount) { mutableStateOf(false) }
+	var marketLoading by remember(showMarket, client, authorization, comparisonAmount) { mutableStateOf(false) }
+	var marketRevision by remember { mutableIntStateOf(0) }
 	var marketNow by remember { mutableStateOf(java.time.Instant.now().epochSecond) }
-	LaunchedEffect(showMarket) { while (showMarket) { marketNow = java.time.Instant.now().epochSecond; kotlinx.coroutines.delay(15_000) } }
+	LaunchedEffect(market) {
+		marketNow = java.time.Instant.now().epochSecond
+		val updated = market?.updated ?: return@LaunchedEffect
+		if (updated in (marketNow - 120)..(marketNow + 30)) {
+			kotlinx.coroutines.delay((updated + 121 - marketNow) * 1000)
+			marketNow = java.time.Instant.now().epochSecond
+		}
+	}
+	LaunchedEffect(showMarket, client, authorization, marketRevision) {
+		if (!showMarket) return@LaunchedEffect
+		val requestedClient = client ?: return@LaunchedEffect
+		val requestedAuth = authorization ?: return@LaunchedEffect
+		val requestedAmount = comparisonAmount
+		val amount = requestedAmount.toLongOrNull() ?: return@LaunchedEffect
+		if (amount !in 27_300..2_100_000_000_000_000L) return@LaunchedEffect
+		market = null; marketUnavailable = false; marketLoading = true
+		try {
+			val (current, snapshot) = requestedClient.market(amount, requestedAuth)
+			if (comparisonAmount == requestedAmount && client === requestedClient && authorization == requestedAuth) {
+				session = current
+				market = snapshot
+			}
+		} catch (e: CancellationException) {
+			throw e
+		} catch (_: Exception) {
+			marketUnavailable = true
+		} finally {
+			marketLoading = false
+		}
+	}
 	val showMakerGuide = makerPage == "How earning works"
 	// History and its in-flight lookups belong to the authorization that opened
 	// them. Replacing credentials must dispose the page, not reload it implicitly.
@@ -115,8 +148,10 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 	var pairingText by remember { mutableStateOf("") }
 	var pairingReview by remember { mutableStateOf<JoinBlaketPairing?>(null) }
 	var scanningPairing by remember { mutableStateOf(false) }
+	var hasSavedPairing by remember { mutableStateOf(false) }
+	var checkingSavedPairing by remember { mutableStateOf(session == null && client == null) }
 	var separateJam by remember { mutableStateOf(false) }
-	LaunchedEffect(client, authorization, session == null) { makerPage = null; confirmMaker = false; reviewedBondMonth = null; showSend = false }
+	LaunchedEffect(client, authorization, session == null) { makerPage = null; confirmStopping = null; reviewedBondMonth = null; showSend = false }
 	var paired by state.paired
 	DisposableEffect(state) {
 		onDispose { if (state.authorization.value != null) state.needsRefresh.value = true }
@@ -143,6 +178,26 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 		val auth = authorization
 		if (needsRefresh && c != null && auth != null && session != null) run { refresh(c, auth) }
 	}
+	val running = session?.opt("maker_running") == true
+	LaunchedEffect(running, needsRefresh) { confirmStopping = null }
+	LaunchedEffect(client, authorization, running, needsRefresh, busy) {
+		val c = client ?: return@LaunchedEffect
+		val auth = authorization ?: return@LaunchedEffect
+		if (!running || needsRefresh || busy) return@LaunchedEffect
+		while (true) {
+			kotlinx.coroutines.delay(30_000)
+			val previous = session
+			try {
+				val current = c.status(auth)
+				if (session === previous) session = current
+			} catch (e: CancellationException) {
+				throw e
+			} catch (_: Exception) {
+				if (session === previous) needsRefresh = true
+				return@LaunchedEffect
+			}
+		}
+	}
 	suspend fun pair(text: String, save: Boolean = true) {
 		val value = JoinBlaketPairing.parse(text)
 		pairingStage = if (value.connection.proxy == "builtin") "tor" else "verify"
@@ -156,6 +211,28 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 			address = null; bondAddress = null; bondMonth = ""; pairingText = ""; pairingReview = null
 		} finally { pairingStage = null }
 	}
+	suspend fun restoreSavedPairing() {
+		val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SecureStore(context).read("jars-pairing") }
+		hasSavedPairing = saved != null
+		if (saved != null) pair(saved.toString(Charsets.UTF_8), save = false)
+	}
+	LaunchedEffect(state) {
+		if (session != null || client != null || authorization != null) {
+			checkingSavedPairing = false
+			return@LaunchedEffect
+		}
+		busy = true
+		try {
+			restoreSavedPairing()
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			message = e.message ?: "Could not reconnect to your Jars host."
+		} finally {
+			busy = false
+			checkingSavedPairing = false
+		}
+	}
 	if (scanningPairing) QrScanner(onClose = { scanningPairing = false }) { value ->
 		try { pairingReview = JoinBlaketPairing.parse(value); pairingText = value; true }
 		catch (_: Exception) { message = "Scan a current Paperclip Jars pairing code."; false }
@@ -164,7 +241,9 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 	if (session == null) {
 		Text("JoinBlaket", style = MaterialTheme.typography.headlineMedium)
 		Text("Pair with Paperclip on your server to manage five jars and earn as a maker.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-		CardBlock("Pair with your server") {
+		if (checkingSavedPairing) {
+			if (pairingStage == null) Text("Checking saved Jars connection…", style = MaterialTheme.typography.bodyMedium)
+		} else CardBlock("Pair with your server") {
 			val review = pairingReview
 			if (review != null) {
 				Text("Server", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -182,10 +261,13 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 					try { pairingText = pairingText.trim(); pairingReview = JoinBlaketPairing.parse(pairingText) }
 					catch (_: Exception) { message = "Pairing is invalid or expired. Create a new code on your host." }
 				}) { Text("Review connection") }
-				TextButton(enabled = !busy, onClick = { run {
-					val text = SecureStore(context).read("jars-pairing")?.toString(Charsets.UTF_8) ?: error("No saved Jars pairing on this device.")
-					pair(text, save = false)
-				} }) { Text("Reconnect saved host") }
+				if (hasSavedPairing) {
+					TextButton(enabled = !busy, onClick = { run { restoreSavedPairing() } }) { Text("Retry saved connection") }
+					TextButton(enabled = !busy, onClick = { run {
+						SecureStore(context).delete("jars-pairing")
+						hasSavedPairing = false
+					} }) { Text("Forget saved connection") }
+				}
 				Text("Revoke access from your host’s paired-device list. If Jam locks or restarts, unlock it on the host and create a new pairing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 			}
 		}
@@ -224,6 +306,7 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 					Text("Paired with your Paperclip host", style = MaterialTheme.typography.bodySmall)
 					TextButton(enabled = !busy, onClick = { run {
 						SecureStore(context).delete("jars-pairing")
+						hasSavedPairing = false
 						client = null; authorization = null; session = null; jars = emptyList(); fundingCoins = emptyList(); paired = false
 						wallet = ""; wallets = emptyList(); address = null; bondAddress = null; bondMonth = ""
 					} }) { Text("Forget this connection") }
@@ -289,14 +372,20 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 			}
 		}
 		}, secondary = {
-		val running = session?.getBoolean("maker_running") == true
+		val listing = if (needsRefresh) null else JoinBlaketMakerListing.from(session, market, marketNow)
 		val readiness = JoinBlaketMakerReadiness.evaluate(minimum, if (relativeMode) "0" else makerFee, jars, session, needsRefresh, if (relativeMode) relativeRate else null)
 		val minimumValue = minimum.toLongOrNull()
 		val feeValue = makerFee.toLongOrNull()
 		WalletSurface {
 			Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 				Text("Earn with your jars", style = MaterialTheme.typography.titleMedium)
-				Text(if (running) "Maker running" else "Maker paused", color = MaterialTheme.colorScheme.onSurfaceVariant)
+				Text(when {
+					needsRefresh -> "Refresh maker status"
+					running -> "Maker service running"
+					session?.opt("maker_running") == false -> "Maker paused"
+					else -> "Maker status unavailable"
+				}, color = MaterialTheme.colorScheme.onSurfaceVariant)
+				listing?.let { Text(it.message, style = MaterialTheme.typography.bodySmall) }
 				if (!running) Text(readiness.nextStep, style = MaterialTheme.typography.bodySmall)
 				for ((title, detail) in listOf("Maker settings" to "Your fee and minimum amount", "Order book" to "Browse offers, fees and liquidity", "Fidelity bond" to "Choose a jar, coins and unlock date", "How earning works" to "A short guide to earning")) {
 					TextButton(onClick = { makerPage = title }, modifier = Modifier.fillMaxWidth()) {
@@ -322,21 +411,29 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 					WalletSurface {
 						Column(Modifier.padding(18.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 							if (makerPage == "Maker settings") {
+								listing?.let { Text(it.message, style = MaterialTheme.typography.bodySmall) }
 								if (!running) {
-									OutlinedTextField(minimum, { minimum = it }, label = { Text("Minimum CoinJoin (sats)") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
-									Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-										FilterChip(selected = !relativeMode, enabled = !busy, onClick = { relativeMode = false }, label = { Text("Fixed sats") })
-										FilterChip(selected = relativeMode, enabled = !busy, onClick = { relativeMode = true }, label = { Text("Percentage") })
+									if (!editTerms) {
+										ReviewDetailRow("Minimum CoinJoin", minimumValue?.let { unit.display(it) } ?: "Choose an amount")
+										ReviewDetailRow("Your fee", if (relativeMode) JoinBlaketMakerFee.label(relativeRate) else "$makerFee sats")
 									}
-									Box {
-										OutlinedButton(enabled = !busy, onClick = { feeMenu = true }) { Text("Your fee: " + if (relativeMode) JoinBlaketMakerFee.label(relativeRate) else "$makerFee sats") }
-										DropdownMenu(expanded = feeMenu, onDismissRequest = { feeMenu = false }) {
-											if (relativeMode) JoinBlaketMakerFee.rates.forEach { rate -> DropdownMenuItem(text = { Text(JoinBlaketMakerFee.label(rate)) }, onClick = { relativeRate = rate; feeMenu = false }) }
-											else JoinBlaketMakerFee.fixed.forEach { fee -> DropdownMenuItem(text = { Text("$fee sats") }, onClick = { makerFee = fee.toString(); feeMenu = false }) }
+									TextButton(enabled = !busy, onClick = { editTerms = !editTerms }) { Text(if (editTerms) "Done editing terms" else "Edit maker terms") }
+									if (editTerms) {
+										OutlinedTextField(minimum, { minimum = it }, label = { Text("Minimum CoinJoin (sats)") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
+										Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+											FilterChip(selected = !relativeMode, enabled = !busy, onClick = { relativeMode = false }, label = { Text("Fixed sats") })
+											FilterChip(selected = relativeMode, enabled = !busy, onClick = { relativeMode = true }, label = { Text("Percentage") })
 										}
+										Box {
+											OutlinedButton(enabled = !busy, onClick = { feeMenu = true }) { Text("Your fee: " + if (relativeMode) JoinBlaketMakerFee.label(relativeRate) else "$makerFee sats") }
+											DropdownMenu(expanded = feeMenu, onDismissRequest = { feeMenu = false }) {
+												if (relativeMode) JoinBlaketMakerFee.rates.forEach { rate -> DropdownMenuItem(text = { Text(JoinBlaketMakerFee.label(rate)) }, onClick = { relativeRate = rate; feeMenu = false }) }
+												else JoinBlaketMakerFee.fixed.forEach { fee -> DropdownMenuItem(text = { Text("$fee sats") }, onClick = { makerFee = fee.toString(); feeMenu = false }) }
+											}
+										}
+										if (relativeMode) Text(JoinBlaketMakerFee.example(relativeRate), style = MaterialTheme.typography.bodySmall)
+										if (session?.opt("maker_capacity_check") != true) Text(JoinBlaketMakerCapacity.legacyGuidance, style = MaterialTheme.typography.bodySmall)
 									}
-									if (relativeMode) Text(JoinBlaketMakerFee.example(relativeRate), style = MaterialTheme.typography.bodySmall)
-									Text("Your fee is paid to you when selected. Earnings are not guaranteed.", style = MaterialTheme.typography.bodySmall)
 									Text(readiness.nextStep, color = if (readiness.canStart) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
 									TextButton(onClick = { showChecks = !showChecks }) { Text("Setup checks · ${readiness.completedChecks} of 6") }
 									if (showChecks) {
@@ -353,31 +450,36 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 									}
 									}
 								}
-								if (!running) TextButton(onClick = { makerPage = "Fidelity bond" }) { Text("Set up a fidelity bond") }
+								if (!running) TextButton(onClick = { makerPage = "Fidelity bond" }) { Text(if (readiness.bond) "Manage fidelity bonds" else "Set up a fidelity bond") }
 								if (running && needsRefresh) Text("Refresh maker status before continuing.")
-								WalletPrimaryButton(enabled = !busy && !needsRefresh && (running || readiness.canStart), onClick = { confirmMaker = true }) { Text(if (running) "Stop maker" else "Review maker setup") }
+								if (!running && makerCapacity?.status == "insufficient") {
+									Text("This minimum is too high. Your largest fillable offer is ${unit.display(checkNotNull(makerCapacity).maxFillable)}. Choose a lower minimum or fund a jar.", color = MaterialTheme.colorScheme.primary)
+								}
+								WalletPrimaryButton(enabled = !busy && !needsRefresh && (running || readiness.canStart), onClick = {
+									if (running) confirmStopping = true else run {
+										val capacity = checkNotNull(client).makerCapacity(checkNotNull(minimumValue), if (relativeMode) 0 else checkNotNull(feeValue), checkNotNull(authorization), if (relativeMode) relativeRate else null)
+										makerCapacity = capacity
+										if (makerPage == "Maker settings") {
+											if (capacity?.status == "insufficient") editTerms = true else confirmStopping = false
+										}
+									}
+								}) { Text(if (running) "Stop maker" else "Review maker setup") }
 							}
-							LaunchedEffect(comparisonAmount, client, authorization) { market = null; marketUnavailable = false }
 							if (showMarket) {
+								listing?.let {
+									Text(it.message, style = MaterialTheme.typography.titleSmall)
+									it.nickname?.let { nickname -> SelectionContainer { Text("Your maker nickname: $nickname", style = MaterialTheme.typography.bodySmall) } }
+								}
 								OutlinedTextField(comparisonAmount, { comparisonAmount = it }, label = { Text("Compare CoinJoin amount (sats)") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
 								Text("Maker fees only · mining fees excluded.", style = MaterialTheme.typography.bodySmall)
 								market?.let { Text(it.summary(marketNow)); Text("Fetched " + java.time.Instant.ofEpochSecond(it.fetched).atZone(java.time.ZoneId.systemDefault()).toLocalTime().withNano(0), style = MaterialTheme.typography.bodySmall) }
 								if (marketUnavailable) Text("Order book unavailable. Your selected fee is unchanged.")
-								TextButton(enabled = !busy, onClick = { run {
-									market = null; marketUnavailable = false
-									val requestedAmount = comparisonAmount
-									val requestedClient = client; val requestedAuth = authorization
-									try {
-										val result = checkNotNull(requestedClient).market(requestedAmount.toLongOrNull() ?: 0, checkNotNull(requestedAuth))
-										if (comparisonAmount == requestedAmount && client === requestedClient && authorization == requestedAuth) market = result
-									}
-									catch (e: CancellationException) { throw e }
-									catch (_: Exception) { if (comparisonAmount == requestedAmount && client === requestedClient && authorization == requestedAuth) marketUnavailable = true }
-								} }) { Text("Refresh order book") }
+								TextButton(enabled = !busy && !marketLoading && comparisonAmount.toLongOrNull() in 27_300L..2_100_000_000_000_000L,
+									onClick = { marketRevision++ }) { Text(if (marketLoading) "Loading order book…" else "Refresh order book") }
 								var aboutBook by remember { mutableStateOf(false) }
 								TextButton(onClick = { aboutBook = !aboutBook }) { Text("About this order book") }
 								if (aboutBook) Text("Your host’s snapshot of supported offers. The median uses one lowest eligible offer per verified bonded maker. Offers can change; browsing never changes your maker settings.", style = MaterialTheme.typography.bodySmall)
-								market?.let { key(it) { JarsOrderBookRows(it, marketNow) { scope.launch { toolScroll.animateScrollTo(0) } } } }
+								market?.let { key(it) { JarsOrderBookRows(it, marketNow, listing?.nickname) { scope.launch { toolScroll.animateScrollTo(0) } } } }
 							}
 							if (showMakerGuide) {
 								Text("Higher fees can reduce selection. Mining fee contribution: 0 sats.", style = MaterialTheme.typography.bodySmall)
@@ -438,19 +540,33 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 									}) { Text("Create address") } },
 									dismissButton = { TextButton(onClick = { reviewedBondMonth = null }) { Text("Cancel") } })
 							}
-							if (confirmMaker) AlertDialog(onDismissRequest = { confirmMaker = false },
+							if (confirmStopping == running && !needsRefresh) AlertDialog(onDismissRequest = { confirmStopping = null },
 								title = { Text(if (running) "Stop your server’s maker?" else "Start making on your Jam server?") },
-								text = { Text(if (running) "Existing CoinJoins may need to finish before the maker stops." else "Minimum CoinJoin: $minimum sats. Your fee: ${if (relativeMode) JoinBlaketMakerFee.label(relativeRate) + " of the CoinJoin amount" else "$makerFee sats per CoinJoin"}. Mining fee contribution: 0 sats. The maker uses eligible Jam jars and keeps running when Paperclip closes.") },
+								text = {
+									if (running) Text("Existing CoinJoins may need to finish before the maker stops.")
+									else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+										ReviewDetailRow("Minimum CoinJoin", unit.display(checkNotNull(minimumValue)))
+										ReviewDetailRow("Your fee", if (relativeMode) JoinBlaketMakerFee.label(relativeRate) else "$makerFee sats")
+										val capacity = makerCapacity
+										if (capacity == null) Text(JoinBlaketMakerCapacity.legacyGuidance)
+										else {
+											ReviewDetailRow("Maximum offer", unit.display(capacity.maxFillable))
+											if (capacity.status == "variable") Text(if (capacity.guaranteedMax > 27_300) "Your maker may skip this offer. Choose a minimum below ${unit.display(capacity.guaranteedMax)} for reliability." else "Your maker may skip this offer. Add spendable funds to one jar for more consistent availability.")
+										}
+										Text("Your server can keep making while Paperclip is closed. You earn a fee when selected.")
+									}
+								},
 								confirmButton = { TextButton(onClick = {
-									confirmMaker = false
+									val stopping = confirmStopping ?: return@TextButton
+									confirmStopping = null
 									run {
 										val c = checkNotNull(client); val auth = checkNotNull(authorization)
 										needsRefresh = true
-										if (running) c.stopMaker(auth) else c.startMaker(checkNotNull(minimumValue), if (relativeMode) 0 else checkNotNull(feeValue), auth, if (relativeMode) relativeRate else null)
+										if (stopping) c.stopMaker(auth) else c.startMaker(checkNotNull(minimumValue), if (relativeMode) 0 else checkNotNull(feeValue), auth, if (relativeMode) relativeRate else null)
 										refresh(c, auth)
 									}
 								}) { Text(if (running) "Stop maker" else "Start maker") } },
-								dismissButton = { TextButton(onClick = { confirmMaker = false }) { Text("Cancel") } })
+								dismissButton = { TextButton(onClick = { confirmStopping = null }) { Text("Cancel") } })
 						}
 					}
 					if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -607,13 +723,13 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 }
 
 @Composable
-private fun JarsOrderBookRows(market: JoinBlaketMarket, now: Long, pageChanged: () -> Unit) {
+private fun JarsOrderBookRows(market: JoinBlaketMarket, now: Long, nickname: String?, pageChanged: () -> Unit) {
 	var eligible by remember { mutableStateOf(false) }
 	var largest by remember { mutableStateOf(false) }
 	var page by remember { mutableStateOf(0) }
 	if (market.offers == null) { Text("Update your Paperclip host to browse individual offers."); return }
-	if (market.status !in setOf("fresh", "empty") || market.updated == null || now - market.updated > 120) { Text("Refresh to browse current offers."); return }
-	val rows = market.visibleOffers(eligible, largest)
+	if (!market.hasCurrentRows(now)) { Text("Refresh to browse current offers."); return }
+	val rows = market.visibleOffers(eligible, largest, nickname)
 	Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
 		Text("Eligible for this amount", Modifier.weight(1f))
 		Switch(checked = eligible, onCheckedChange = { eligible = it; page = 0 })
@@ -626,6 +742,7 @@ private fun JarsOrderBookRows(market: JoinBlaketMarket, now: Long, pageChanged: 
 	if (rows.isEmpty()) Text("No offers match this filter.")
 	for (offer in rows.drop(page * 10).take(10)) {
 		HorizontalDivider()
+		if (offer.maker == nickname) Text("Your offer", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
 		SelectionContainer { Text(offer.maker, style = MaterialTheme.typography.labelMedium) }
 		Text(offer.feeLabel, style = MaterialTheme.typography.titleMedium)
 		Text(if (offer.bonded) "Bond verified" else "Bond not verified", style = MaterialTheme.typography.bodySmall)

@@ -61,10 +61,15 @@ public struct JoinBlaketPairing: Decodable, Sendable, CustomStringConvertible, C
             fields["operation"] = "address"; fields["jar"] = jar
         } else if components.count == 6 && components.prefix(5).elementsEqual(["wallet", wallet, "address", "timelock", "new"]), body == nil {
             try JoinBlaketBond.validate(month: components[5]); fields["operation"] = "bond_address"; fields["lock_month"] = components[5]
-        } else if path == prefix + "maker/start", let body, let minimum = UInt64(body["minsize"] ?? ""), let rate = body["cjfee_r"], JoinBlaketMakerFee.rates.contains(rate), body["txfee"] == "0", body["cjfee_a"] == "0", body["ordertype"] == "sw0reloffer" {
-            fields["operation"] = "start_maker"; fields["minimum_sat"] = minimum; fields["relative_fee"] = rate
-        } else if path == prefix + "maker/start", let body, let minimum = UInt64(body["minsize"] ?? ""), let fee = UInt64(body["cjfee_a"] ?? ""), body["txfee"] == "0", body["cjfee_r"] == "0", body["ordertype"] == "sw0absoffer" {
-            fields["operation"] = "start_maker"; fields["minimum_sat"] = minimum; fields["fee_sat"] = fee
+        } else if [prefix + "maker/start", prefix + "paperclip/maker-capacity"].contains(path), let body,
+                  let minimum = UInt64(body["minsize"] ?? ""), body["txfee"] == "0" {
+            fields["operation"] = path.hasSuffix("/maker-capacity") ? "maker_capacity" : "start_maker"
+            fields["minimum_sat"] = minimum
+            if body["ordertype"] == "sw0reloffer", body["cjfee_a"] == "0", let rate = body["cjfee_r"], JoinBlaketMakerFee.rates.contains(rate) {
+                fields["relative_fee"] = rate
+            } else if body["ordertype"] == "sw0absoffer", body["cjfee_r"] == "0", let fee = UInt64(body["cjfee_a"] ?? "") {
+                fields["fee_sat"] = fee
+            } else { throw JoinBlaketError.invalidResponse }
         } else if path == prefix + "maker/stop" && body == nil { fields["operation"] = "stop_maker" }
         else if path == prefix + "paperclip/payments" && body == nil { fields["operation"] = "payments" }
         else if components.count == 5 && components.prefix(4).elementsEqual(["wallet", wallet, "paperclip", "payments"]), body == nil, JoinBlaketPayment.validID(components[4]) {
@@ -97,6 +102,7 @@ public struct JoinBlaketConnection: Codable, Equatable, Sendable {
 
 public enum JoinBlaketError: LocalizedError {
     case sessionExpired, pairingUnavailable, pairingCertificateRequired, pairingCertificateChanged, coinJoinUnavailable, invalidResponse, wrongWallet, invalidBondMonth, requestFailed(Int)
+    case insufficientMakerCapacity(UInt64)
     public var errorDescription: String? {
         switch self {
         case .sessionExpired: return "Unlock your JoinBlaket wallet again to continue."
@@ -108,6 +114,9 @@ public enum JoinBlaketError: LocalizedError {
         case .wrongWallet: return "The active JoinBlaket wallet changed. Reconnect before continuing."
         case .invalidBondMonth: return "Choose a future month in YYYY-MM format, before 2100. Bonds unlock on its first day at 00:00 UTC."
         case .requestFailed(let code): return "JoinBlaket request failed (HTTP \(code)). Check its current status before retrying an action."
+        case .insufficientMakerCapacity(let maximum):
+            let action = maximum > 27_300 ? "Lower your minimum below that amount or add spendable coins to one jar." : "Add spendable coins to one jar so it can cover the minimum and change."
+            return "Your largest possible offer is \(maximum.formatted()) sats. " + action
         }
     }
 }
@@ -135,6 +144,54 @@ public struct JoinBlaketSession: Decodable, Sendable {
     public let coinjoin_in_process: Bool
     public let wallet_name: String
     public let rescanning: Bool
+    private let nickname: String?
+    public let maker_capacity_check: Bool?
+
+    /// A wallet-scoped session reports the maker's current public counterparty identifier.
+    public var makerNickname: String? {
+        guard session, maker_running, let nickname, (1...128).contains(nickname.utf8.count),
+              nickname.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                  (97...122).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
+        return nickname
+    }
+
+    public func offerStatus(in market: JoinBlaketMarket?, failed: Bool = false, now: Date = Date()) -> String? {
+        guard session, maker_running else { return nil }
+        guard let nickname = makerNickname else { return "Your host hasn’t reported a maker nickname yet." }
+        if failed { return "Order book unavailable. Your listing could not be checked." }
+        guard let market else { return "Open the order book to check your offer." }
+        if market.status == "unavailable" { return "Order book unavailable. Your listing could not be checked." }
+        guard market.hasCurrentBook(at: now) else { return "Refresh the order book to check your offer." }
+        guard let offers = market.offers else { return "Update your Paperclip host to check individual offers." }
+        if offers.contains(where: { $0.maker == nickname }) { return "Your offer is listed in this snapshot." }
+        if (market.excluded_offer_count ?? 0) > 0 { return "No matching offer among the supported offers in this snapshot." }
+        return "Your offer has not appeared in this snapshot. Check that a jar has enough spendable coins outside your bond."
+    }
+}
+
+public struct JoinBlaketMakerCapacity: Decodable, Sendable {
+    public enum Status: String, Decodable, Sendable { case insufficient, variable, ready }
+    public let status: Status
+    let wallet: String
+    public let minimum_sat, eligible_balance_sat, max_fillable_sat, guaranteed_max_sat, change_reserve_sat: UInt64
+
+    public var guidance: String {
+        switch status {
+        case .insufficient: return JoinBlaketError.insufficientMakerCapacity(max_fillable_sat).localizedDescription
+        case .variable:
+            let action = guaranteed_max_sat > 27_300 ? "Choose a minimum below \(guaranteed_max_sat.formatted()) sats for consistent availability." : "Add spendable coins to one jar for consistent availability."
+            return "Your offer may vary. " + action
+        case .ready: return "Your jar can offer up to \(max_fillable_sat.formatted()) sats with these terms."
+        }
+    }
+
+    func validate(wallet: String, minimum: UInt64) throws {
+        guard self.wallet == wallet, minimum_sat == minimum, change_reserve_sat == 27_301,
+              eligible_balance_sat <= 2_100_000_000_000_000, max_fillable_sat <= 2_100_000_000_000_000,
+              guaranteed_max_sat <= max_fillable_sat,
+              status == (max_fillable_sat <= minimum ? .insufficient : guaranteed_max_sat <= minimum ? .variable : .ready)
+        else { throw JoinBlaketError.invalidResponse }
+    }
 }
 
 public struct JoinBlaketJar: Decodable, Identifiable, Sendable {
@@ -253,8 +310,15 @@ public struct JoinBlaketMarket: Decodable, Sendable {
     public let median_fee_sat: String?
     public let offers: [JoinBlaketOffer]?
     public let excluded_offer_count: Int?
-    public func visibleOffers(eligibleOnly: Bool, largestFirst: Bool) -> [JoinBlaketOffer] {
+    public func hasCurrentBook(at date: Date) -> Bool {
+        let now = Int64(date.timeIntervalSince1970)
+        guard ["fresh", "empty"].contains(status), let stamp = book_updated_at else { return false }
+        let accepted = (now - 120)...(now + 30)
+        return accepted.contains(stamp) && accepted.contains(fetched_at)
+    }
+    public func visibleOffers(eligibleOnly: Bool, largestFirst: Bool, pinning nickname: String? = nil) -> [JoinBlaketOffer] {
         (offers ?? []).filter { !eligibleOnly || ($0.bond_verified && $0.covers(amount_sat)) }.sorted { a, b in
+            if let nickname, (a.maker == nickname) != (b.maker == nickname) { return a.maker == nickname }
             if largestFirst && a.max_sat != b.max_sat { return a.max_sat > b.max_sat }
             if a.fee_sat != b.fee_sat { return a.fee_sat < b.fee_sat }
             return a.id < b.id
@@ -497,11 +561,14 @@ public actor JoinBlaketClient {
         return row
     }
     public func market(amount: UInt64, authorization: JoinBlaketAuthorization) async throws -> JoinBlaketMarket {
+        try await marketWithSession(amount: amount, authorization: authorization).market
+    }
+    public func marketWithSession(amount: UInt64, authorization: JoinBlaketAuthorization) async throws -> (session: JoinBlaketSession, market: JoinBlaketMarket) {
         guard (27_300...2_100_000_000_000_000).contains(amount) else { throw JoinBlaketError.invalidResponse }
-        _ = try await status(authorization)
+        let current = try await status(authorization)
         let value = try JSONDecoder().decode(JoinBlaketMarket.self, from: await request(["paperclip", "market", String(amount)], authorization: authorization))
         try value.validate(amount: amount)
-        return value
+        return (current, value)
     }
     /// Only an unsent review can be discarded. Existing management-only host
     /// grants retain their scope; use the owner UI for those paired wallets.
@@ -518,12 +585,33 @@ public actor JoinBlaketClient {
     /// Starts a remote service only after the user reviews its explicit terms.
     /// A timeout means reconcile status; it never causes a second start request.
     public func startMaker(minimumSat: UInt64, feeSat: UInt64, authorization: JoinBlaketAuthorization, relativeFee: String? = nil) async throws {
+        let (body, capacity) = try await checkedMakerTerms(minimumSat, feeSat, authorization, relativeFee)
+        if let capacity, capacity.status == .insufficient { throw JoinBlaketError.insufficientMakerCapacity(capacity.max_fillable_sat) }
+        _ = try await request(["wallet", authorization.wallet, "maker", "start"], authorization: authorization, body: body)
+    }
+
+    public func makerCapacity(minimumSat: UInt64, feeSat: UInt64, authorization: JoinBlaketAuthorization, relativeFee: String? = nil) async throws -> JoinBlaketMakerCapacity? {
+        try await checkedMakerTerms(minimumSat, feeSat, authorization, relativeFee).1
+    }
+
+    private func checkedMakerTerms(_ minimumSat: UInt64, _ feeSat: UInt64, _ authorization: JoinBlaketAuthorization, _ relativeFee: String?) async throws -> ([String: String], JoinBlaketMakerCapacity?) {
         guard relativeFee.map({ JoinBlaketMakerFee.rates.contains($0) && feeSat == 0 }) ?? JoinBlaketMakerFee.fixed.contains(feeSat) else { throw JoinBlaketError.invalidResponse }
         guard minimumSat >= 27_300, minimumSat <= 2_100_000_000_000_000, feeSat < minimumSat else { throw JoinBlaketError.invalidResponse }
         let current = try await status(authorization)
         guard !current.maker_running, !current.coinjoin_in_process, !current.rescanning else { throw JoinBlaketError.invalidResponse }
-        _ = try await request(["wallet", authorization.wallet, "maker", "start"], authorization: authorization,
-                              body: ["txfee": "0", "cjfee_a": String(feeSat), "cjfee_r": relativeFee ?? "0", "ordertype": relativeFee == nil ? "sw0absoffer" : "sw0reloffer", "minsize": String(minimumSat)])
+        let body = ["txfee": "0", "cjfee_a": String(feeSat), "cjfee_r": relativeFee ?? "0", "ordertype": relativeFee == nil ? "sw0absoffer" : "sw0reloffer", "minsize": String(minimumSat)]
+        if pairing != nil && current.maker_capacity_check != true { return (body, nil) }
+        let data: Data
+        do {
+            data = try await request(["wallet", authorization.wallet, "paperclip", "maker-capacity"], authorization: authorization, body: body)
+        } catch JoinBlaketError.requestFailed(let code) where pairing == nil && [404,405].contains(code) {
+            return (body, nil)
+        }
+        struct Response: Decodable { let status: String }
+        if pairing != nil, try JSONDecoder().decode(Response.self, from: data).status == "unsupported" { return (body, nil) }
+        let capacity = try JSONDecoder().decode(JoinBlaketMakerCapacity.self, from: data)
+        try capacity.validate(wallet: authorization.wallet, minimum: minimumSat)
+        return (body, capacity)
     }
     public func stopMaker(authorization: JoinBlaketAuthorization) async throws {
         _ = try await request(["wallet", authorization.wallet, "maker", "stop"], authorization: authorization)
