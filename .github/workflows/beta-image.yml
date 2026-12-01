@@ -6,6 +6,10 @@ on:
         description: Publish immutable beta images after all checks pass
         type: boolean
         default: false
+      retain_test_images:
+        description: Save tested native images for an isolated Umbrel installation
+        type: boolean
+        default: false
 permissions:
   contents: read
   packages: write
@@ -95,6 +99,30 @@ jobs:
           trap 'rm -rf "$stage"' EXIT
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/tests:ro" -v "$stage:/stage" --entrypoint python3 "$IMAGE" /tests/deployment/test_umbrel_restore.py create /stage
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/tests:ro" -v "$stage:/stage:ro" --entrypoint /opt/venv/bin/python "$JAM_IMAGE" /tests/deployment/test_umbrel_restore.py restore /stage
+      - name: Export tested images for offline acceptance
+        if: inputs.retain_test_images && !inputs.publish
+        env:
+          IMAGE: ghcr.io/connorslab/paperclip-wallet-app:build-${{ github.run_id }}-${{ matrix.arch }}
+          JAM_IMAGE: ghcr.io/connorslab/paperclip-wallet-app:jam-build-${{ github.run_id }}-${{ matrix.arch }}
+        run: |
+          mkdir staging-images
+          cd staging-images
+          for service in wallet jam; do
+            image="$IMAGE"
+            if [ "$service" = jam ]; then image="$JAM_IMAGE"; fi
+            skopeo copy "docker-daemon:$image" "oci-archive:$service.oci.tar:$service"
+            expected=$(docker image inspect "$image" --format '{{.Id}}')
+            actual=$(skopeo inspect --raw "oci-archive:$service.oci.tar:$service" | jq -er '.config.digest')
+            test "$actual" = "$expected"
+          done
+          sha256sum wallet.oci.tar jam.oci.tar > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: inputs.retain_test_images && !inputs.publish
+        with:
+          name: umbrel-test-images-${{ matrix.arch }}
+          path: staging-images
+          retention-days: 3
+          compression-level: 0
       - name: Publish tested Jars architecture image
         if: inputs.publish
         env:
