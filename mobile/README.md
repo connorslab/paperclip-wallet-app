@@ -72,10 +72,19 @@ normal device backups.
 
 Encrypted backup files use AES-256-GCM with a separate random 256-bit recovery key.
 They contain the seed, seed phrase when available, and a consistent SQLite snapshot
-of the complete Ark state, including pending actions. Export requires re-entry of
-the recovery key. Save the file to iCloud Drive through Files and keep the key
+of the complete Ark state, including pending actions. Version 3 also includes
+unresolved wallet warnings and Lightning node and Bridge payment references
+attributed to this wallet. Restore validates those records against the full
+wallet key and network before installing them. Open Backup & recovery to check
+an outcome. A status lookup can use an original payment hash and the encrypted
+Bridge status token. Reconnect the original Lightning node for node lookups.
+Node RPC credentials, Bridge API keys and reusable-offer controls stay on the
+original device. Restoring records grants no payment approval.
+
+Export requires re-entry of the recovery key. Save the file to iCloud Drive through Files and keep the key
 separate. Files manages upload; successful export does not prove upload completion.
-Old version-one archives without a seed phrase remain readable. Restore validates
+Version 1 and 2 archives remain readable. They can only recover records saved
+in those archives. Restore validates
 key/network association in a staging directory and refuses existing wallet data.
 Remote Lightning nodes need their own channel backups; they are not part of an Ark
 backup. A backup does not prevent Ark expiry.

@@ -47,6 +47,24 @@ impl Attempt {
 			txid: None, confirmed_txid: None, payment_hash: None, ark_action_id: None, offboard_action_id: None, replacement_txids: Vec::new() }
 	}
 	pub fn unresolved(&self) -> bool { !matches!(self.state.as_str(), "completed" | "paid" | "not_sent") }
+	/// Some older receipts saved the exact signed invoice before recording its hash.
+	/// Offers, BIP21 alternatives, addresses and amount/time matches cannot identify a payment.
+	pub fn legacy_invoice_hash(&self, network: Network) -> Option<String> {
+		if self.source != "ark" || !self.unresolved() || self.payment_hash.is_some() || self.txid.is_some()
+			|| self.ark_action_id.is_some() || self.offboard_action_id.is_some() || !self.replacement_txids.is_empty() {
+			return None;
+		}
+		let text = self.destination.trim();
+		let payload = match text.split_once(':') {
+			Some((scheme, invoice)) if scheme.eq_ignore_ascii_case("lightning") => invoice,
+			_ => text,
+		};
+		let invoice: ark::lightning::Bolt11Invoice = payload.parse().ok()?;
+		if invoice.network() != network || invoice.amount_milli_satoshis().is_some_and(|msat| Some(msat) != self.amount_sat.checked_mul(1000)) {
+			return None;
+		}
+		Some(invoice.payment_hash().to_string())
+	}
 	fn validate(&self) -> anyhow::Result<()> {
 		fn hash(text: &str) -> bool { text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()) }
 		ensure!(self.version == 1 && hash(&self.attempt_id) && matches!(self.source.as_str(), "onchain" | "ark")
@@ -304,6 +322,28 @@ mod tests {
 		Connection::open(dir.path().join("db.sqlite")).unwrap();
 		(dir, owner(Network::Regtest, &[21;64]))
 	}
+	#[test]
+	fn legacy_receipt_only_recovers_hash_from_its_exact_signed_invoice() {
+		use bitcoin::secp256k1::{Secp256k1, SecretKey};
+		use lightning_invoice::{InvoiceBuilder, Currency, PaymentSecret};
+		let hash = sha256::Hash::hash(b"public regtest fixture");
+		let invoice = InvoiceBuilder::new(Currency::Regtest).description("Legacy receipt".into()).payment_hash(hash)
+			.payment_secret(PaymentSecret([7;32])).duration_since_epoch(Duration::from_secs(1))
+			.min_final_cltv_expiry_delta(18).amount_milli_satoshis(100_000)
+			.build_signed(|h| Secp256k1::new().sign_ecdsa_recoverable(h, &SecretKey::from_slice(&[3;32]).unwrap())).unwrap();
+		let mut attempt = Attempt::new("ark", format!("LIGHTNING:{invoice}"), 100, 104);
+		assert_eq!(attempt.legacy_invoice_hash(Network::Regtest), Some(hash.to_string()));
+		assert!(attempt.legacy_invoice_hash(Network::Bitcoin).is_none());
+		attempt.amount_sat = 101;
+		assert!(attempt.legacy_invoice_hash(Network::Regtest).is_none());
+		attempt.amount_sat = 100;
+		attempt.txid = Some("cc".repeat(32));
+		assert!(attempt.legacy_invoice_hash(Network::Regtest).is_none());
+		attempt.txid = None;
+		attempt.destination = format!("bitcoin:?lightning={invoice}");
+		assert!(attempt.legacy_invoice_hash(Network::Regtest).is_none());
+	}
+
 	#[test]
 	fn fresh_lightning_rejection_persists_but_cannot_clear_an_observed_payment() {
 		for observed in [false,true] {

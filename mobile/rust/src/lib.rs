@@ -2,6 +2,7 @@
 
 mod session;
 mod payment_attempt;
+mod app_recovery;
 mod hardware;
 mod coinjoin;
 

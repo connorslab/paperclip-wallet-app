@@ -275,7 +275,7 @@ mod tests {
 		// even when the supplied seed has the same short fingerprint.
 		assert!(dispatch(&mut state, request.clone(), seed).is_err());
 		let result = dispatch(&mut state, request, other).unwrap();
-		assert_eq!(result, json!({"verified":true, "matches_current":false}));
+		assert_eq!(result, json!({"verified":true, "matches_current":false, "app_recovery_owner":archive["app_recovery_owner"]}));
 		assert!(dispatch(&mut state, json!({"op":"address_onchain"}), seed).is_ok());
 	}
 
@@ -664,6 +664,29 @@ mod tests {
 	}
 
 	#[test]
+	fn portable_restore_checks_full_owner_before_install_and_can_retry() {
+		let (seed, collision) = colliding_fixture_seeds();
+		let root = tempfile::tempdir().unwrap();
+		let mut state = None;
+		dispatch(&mut state, json!({"op":"create","network":"xbt-regtest","directory":root.path().join("source")}), seed).unwrap();
+		let archive = dispatch(&mut state, json!({"op":"backup"}), seed).unwrap();
+		let mut envelope = json!({"version":1,"owner":payment_attempt::owner(Network::Regtest, &collision),
+			"records":[{"kind":"wallet_warning"}]});
+		let check = |op: &str, directory: &std::path::Path, records: &Value| json!({"op":op,"network":"xbt-regtest",
+			"directory":directory,"database":archive["database"],"app_recovery":records});
+		let dest = root.path().join("restored");
+		assert!(dispatch(&mut state, check("verify_backup", root.path(), &envelope), seed).is_err());
+		assert!(dispatch(&mut None, check("restore", &dest, &envelope), seed).is_err());
+		assert!(!dest.exists());
+		assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+		envelope["owner"] = archive["app_recovery_owner"].clone();
+		let result = dispatch(&mut state, check("verify_backup", root.path(), &envelope), seed).unwrap();
+		assert_eq!(result["app_recovery_owner"], archive["app_recovery_owner"]);
+		dispatch(&mut None, check("restore", &dest, &envelope), seed).unwrap();
+		assert!(dest.join("db.sqlite").is_file());
+	}
+
+	#[test]
 	fn backup_check_preserves_active_wallet_and_cleans_staging() {
 		let directory = tempfile::tempdir().unwrap();
 		let source = directory.path().join("source");
@@ -672,7 +695,7 @@ mod tests {
 		let archive = dispatch(&mut state, json!({"op":"backup"}), [41;64]).unwrap();
 		let request = json!({"op":"verify_backup", "network":"xbt-regtest", "directory":directory.path(), "database":archive["database"]});
 		let result = dispatch(&mut state, request.clone(), [41;64]).unwrap();
-		assert_eq!(result, json!({"verified":true, "matches_current":true}));
+		assert_eq!(result, json!({"verified":true, "matches_current":true, "app_recovery_owner":archive["app_recovery_owner"]}));
 		assert!(dispatch(&mut state, request.clone(), [42;64]).is_err());
 		let mut invalid = request.clone(); invalid["database"] = json!(STANDARD.encode(b"damaged database"));
 		assert!(dispatch(&mut state, invalid, [41;64]).is_err());
@@ -689,7 +712,7 @@ fn text<'a>(v: &'a Value, key: &str) -> anyhow::Result<&'a str> {
 
 pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> anyhow::Result<Value> {
 	let op = text(&request, "op")?;
-	if op == "backup_capabilities" { return Ok(json!({"recovery_version":2})); }
+	if op == "backup_capabilities" { return Ok(json!({"recovery_version":2, "app_recovery_version":1})); }
 	if op == "joinblaket_jars" {
 		let coins: Vec<bark::joinblaket::JarCoin> = serde_json::from_value(request["utxos"].clone())?;
 		return Ok(json!({"jars": bark::joinblaket::jar_balances(&coins)?}));
@@ -739,11 +762,15 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 		let mut empty = None;
 		// Exercise the real restore validator in an isolated directory. Dropping
 		// staging removes both successful restores and partial error artifacts.
-		dispatch(&mut empty, json!({"op":"restore", "network":request["network"],
-			"directory":staging.path().join("wallet"), "database":request["database"]}), seed)?;
+		let mut restore = json!({"op":"restore", "network":request["network"],
+			"directory":staging.path().join("wallet"), "database":request["database"]});
+		if let Some(records) = request.get("app_recovery") {
+			restore["app_recovery"] = records.clone();
+		}
+		dispatch(&mut empty, restore, seed)?;
 		let matches = state.as_ref().map(|active| active.kind == "hot" && active.network == network &&
 			active.seed_commitment == sha256::Hash::hash(&seed)).unwrap_or(false);
-		return Ok(json!({"verified":true, "matches_current":matches}));
+		return Ok(json!({"verified":true, "matches_current":matches, "app_recovery_owner":payment_attempt::owner(network, &seed)}));
 	}
 	if op == "validate_public_wallet" {
 		let (receive, change) = crate::hardware::descriptors(text(&request, "public_key")?, text(&request, "script")?,
@@ -756,6 +783,10 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 		let network = requested_network()?;
 		let dir = PathBuf::from(text(&request, "directory")?);
 		ensure!(dir.is_absolute() && !dir.exists(), "restore destination must not exist");
+		let owner = payment_attempt::owner(network, &seed);
+		if let Some(records) = request.get("app_recovery") {
+			crate::app_recovery::validate(records, &owner)?;
+		}
 		let data = STANDARD.decode(text(&request, "database")?)?;
 		ensure!(data.len() < 32 * 1024 * 1024, "backup too large");
 		// A unique, private sibling keeps rename on the same filesystem. The
@@ -790,7 +821,7 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 			}
 			anyhow::Ok(())
 		})?;
-		payment_attempt::load(staging.path(), &payment_attempt::owner(network, &seed))?;
+		payment_attempt::load(staging.path(), &owner)?;
 		drop(db);
 		std::fs::File::open(&dbpath)?.sync_all()?;
 		std::fs::rename(staging.path(), dir)?;
@@ -869,7 +900,7 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 		let conn = rusqlite::Connection::open(session.dir.join("db.sqlite"))?;
 		conn.execute("VACUUM INTO ?1", [path.to_str().context("invalid path")?])?;
 		ensure!(std::fs::metadata(&path)?.len() < 32 * 1024 * 1024, "backup exceeds mobile size limit");
-		return Ok(json!({"database": STANDARD.encode(std::fs::read(&path)?), "fingerprint": session.fingerprint, "recovery_version":2}));
+		return Ok(json!({"database": STANDARD.encode(std::fs::read(&path)?), "fingerprint": session.fingerprint, "recovery_version":2, "app_recovery_owner":payment_owner}));
 	}
 	let network = session.network;
 	let Session { runtime, wallet, ark_wallet, db, onchain, quote, onchain_quote, replacement_quote, board_quote, offer_task, receive_task, hardware_request, hardware_board, kind, dir, .. } = session;
@@ -1004,6 +1035,10 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 			"check_outgoing_payment" => {
 				let Some(mut attempt) = payment_attempt::load(dir, &payment_owner)? else { return Ok(json!({"attempt":null})); };
 				if !attempt.unresolved() { return Ok(json!({"attempt":attempt})); }
+				if let Some(hash) = attempt.legacy_invoice_hash(network) {
+					attempt = payment_attempt::update(dir, &payment_owner, &attempt.attempt_id,
+						&json!({"state":attempt.state, "payment_hash":hash}))?;
+				}
 				if attempt.txid.is_none() {
 					if let Some(action) = &attempt.offboard_action_id {
 						let movement = w.movement_for_action(action).await?;
@@ -1042,9 +1077,15 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 				Ok(json!({"ark_sat": balance.spendable.to_sat(), "pending_sat": balance.pending().to_sat()}))
 			},
 			"ark_backend_check" => { w.chain().require_funded_policy().await?; Ok(json!({"compatible": true})) },
-			"check_payment" => {
+			"inspect_payment_status" | "check_payment" => {
 				use bark::actions::lightning::pay::LightningSendState;
-				let state = w.check_lightning_payment(text(&request, "payment_hash")?.parse()?, false).await?;
+				let hash = text(&request, "payment_hash")?.parse()?;
+				let state = if op == "inspect_payment_status" {
+					// Restored references are evidence for lookup, never instructions to resume an action.
+					w.lightning_send_state(hash).await?
+				} else {
+					w.check_lightning_payment(hash, false).await?
+				};
 				Ok(json!({"state": match state {
 					LightningSendState::Unknown => "unknown", LightningSendState::InProgress(_) => "pending",
 					LightningSendState::Paid(_) => "paid",

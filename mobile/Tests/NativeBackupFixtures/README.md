@@ -60,3 +60,9 @@ results instead of expecting byte-for-byte deterministic ciphertext.
 - `native-v2-regtest.json`: `0916665bbff1d87d88907524630374a5835f1536a1a313d654353202e081c042`
 - `android-v2-regtest.pcbackup`: `5f99f0718fde7ae96e59385bf14ded74ec24fb2b91e325bf871acf31b3ea4bba`
 - `ios-v2-regtest.pcbackup`: `27c30976024c32505f4d8e6a5da006e1eb2d6850f259cdf5caa92ac400a625d0`
+
+The cross-platform `portable-v3-regtest.pcbackup` fixture wraps the same public
+regtest database and seed. It carries four synthetic app records: an older
+warning without a payment reference, a CLN lookup at `regtest-node.invalid`,
+and one lookup for each Bridge direction. It uses the public recovery key
+above and a fresh AES-256-GCM nonce. The two status tokens are test values.
