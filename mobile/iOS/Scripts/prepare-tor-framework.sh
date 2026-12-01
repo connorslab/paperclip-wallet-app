@@ -5,7 +5,9 @@ set -euo pipefail
 script_dir=$(cd "$(dirname "$0")" && pwd)
 artifact_dir="$script_dir/../../TorRuntime/Artifacts"
 digest=851174402abc8655273264f6b877a625648e52e6f9dd490b35e7cb94c2c924c6
-revision="$digest-flat-ios-v2"
+minimum_ios=$(/usr/bin/ruby -ryaml -e 'print YAML.load_file(ARGV.fetch(0)).fetch("options").fetch("deploymentTarget").fetch("iOS")' "$script_dir/../project.yml")
+[[ "$minimum_ios" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+revision="$digest-flat-ios-v3-$minimum_ios"
 if [[ -f "$artifact_dir/prepared-version" && $(cat "$artifact_dir/prepared-version") == "$revision" && -f "$artifact_dir/tor.xcframework/Info.plist" ]]; then
     exit 0
 fi
@@ -25,7 +27,7 @@ fi
 staging=$(mktemp -d "$artifact_dir/prepare.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 ditto -x -k "$archive" "$staging"
-python3 - "$staging/tor.xcframework" <<'PY'
+python3 - "$staging/tor.xcframework" "$minimum_ios" <<'PY'
 import pathlib, plistlib, shutil, sys
 root = pathlib.Path(sys.argv[1])
 with (root / 'Info.plist').open('rb') as f:
@@ -53,6 +55,8 @@ for library in libraries:
         metadata = plistlib.load(f)
     metadata['CFBundleShortVersionString'] = '4.9.13'
     metadata['CFBundleVersion'] = '4.9.13'
+    # Xcode links this static library and embeds a stub at the app deployment target.
+    metadata['MinimumOSVersion'] = sys.argv[2]
     metadata['CFBundleSupportedPlatforms'] = ['iPhoneSimulator' if library.get('SupportedPlatformVariant') == 'simulator' else 'iPhoneOS']
     with info.open('wb') as f:
         plistlib.dump(metadata, f)
