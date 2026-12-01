@@ -110,12 +110,16 @@ jobs:
           for service in wallet jam; do
             image="$IMAGE"
             if [ "$service" = jam ]; then image="$JAM_IMAGE"; fi
-            skopeo copy "docker-daemon:$image" "oci-archive:$service.oci.tar:$service"
+            archive="$service.docker.tar"
+            docker image save -o "$archive" "$image"
             expected=$(docker image inspect "$image" --format '{{.Id}}')
-            actual=$(skopeo inspect --raw "oci-archive:$service.oci.tar:$service" | jq -er '.config.digest')
-            test "$actual" = "$expected"
+            config=$(tar -xOf "$archive" manifest.json | jq -er 'if length == 1 then .[0].Config else error("Expected one tested image") end')
+            actual=$(tar -xOf "$archive" -- "$config" | sha256sum | cut -d ' ' -f1)
+            test "sha256:$actual" = "$expected"
+            printf '%s  %s\n' "$expected" "$service" >> IMAGE-IDS
+            zstd -T2 --rm "$archive"
           done
-          sha256sum wallet.oci.tar jam.oci.tar > SHA256SUMS
+          sha256sum wallet.docker.tar.zst jam.docker.tar.zst IMAGE-IDS > SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: inputs.retain_test_images && !inputs.publish
         with:

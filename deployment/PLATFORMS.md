@@ -19,9 +19,12 @@ preserved. Choose an XBT/Blake2b-compatible node; a Bitcoin SHA-256 node cannot 
 used for this wallet.
 
 On StartOS, the **Node connection** action can reuse the installed Knots Blake2b
-companion's RPC connection and cookie. On Umbrel, install **Bitcoin Knots**
-from the Kilombino community store. Paperclip connects the bundled
-Jars service to that node automatically. Select **Use installed XBT node** to
+companion's RPC connection and cookie. On Umbrel, add the Kilombino community
+store in App Store settings and install **Bitcoin Knots** from that store.
+Paperclip connects the bundled Jars service to that node automatically.
+[Kilombino community store](https://github.com/Kilombino/umbrel-store)
+
+Select **Use installed XBT node** to
 use it for the main wallet as well. An existing main wallet keeps its saved
 connection. Manual RPC setup remains available in wallet settings.
 
@@ -123,19 +126,11 @@ wallet locks. Phone pairings cannot create wallets or view recovery words. Also
 back up the complete host volumes: recovery words alone do not preserve all
 wallet history, payment recovery records, pairing records or configuration.
 
-### JoinBlaket connection in the next candidate
+### JoinBlaket connection
 
-The new CoinJoin screen connects to a separate Kilombino JoinBlaket/Jam wallet.
-Its five jars are the server's mixdepths, with confirmed, pending, frozen and
-fidelity-bond funds shown separately. Paperclip does not import its seed into Jam
-or rename an existing Kilojoin account. Existing Kilojoin recovery stays available.
-
-Use the XBT service described in [Kilombino's guide](https://kilombino.com/joinblaket/),
-currently JoinBlaket `0.43.0-xbt7` with Jam `v2.0.0-beta.4-xbt7`. The directory on
-Tor matches makers with takers; it is not a wallet API or a place to send funds.
-The integration needs the URL of your actual Jam service. Its `getinfo` version
-alone does not prove that a deployment is the XBT fork; verify the package/image
-and its node preflight before funding it.
+Paperclip hosts the separate JoinBlaket/Jam wallet used by the **Jars** page.
+Its five jars are Jam's mixdepths. The page shows confirmed, pending, frozen
+and fidelity-bond funds separately. Existing Kilojoin recovery stays available.
 
 For a custom deployment of this candidate, configure the wallet daemon with:
 
@@ -152,11 +147,6 @@ generation and maker actions are never automatically replayed, including Jam's
 state-changing GET endpoints. After an uncertain maker action, refresh status
 before another action. The maker continues on the Jam server when Paperclip closes.
 
-This candidate has not been published in the platform stores. Platform-specific
-service selection, live Jam verification, guided bond funding and taker/mixing
-flows remain unfinished; the presence of the jars screen does not establish full
-CoinJoin parity. No production maker has been started for these UI tests.
-
 ### Release validation
 
 Build images from the reviewed source using `deployment/Dockerfile`, test both
@@ -172,22 +162,23 @@ audited.
 
 ## Pairing mobile Jars with a Paperclip host
 
-The candidate's Jars page has **Pair a phone** after unlocking the separate Jam
-wallet. Enter the Paperclip host's HTTPS or onion address and a verified certificate
-fingerprint if its HTTPS certificate is not otherwise trusted. The private QR
-grants balances, receive addresses, maker controls and payment-status access to
-that Jam wallet for up to 30 days. It does not grant the main wallet, key export,
-unlock, payments or delegation management. Scan it from mobile Jars, review the
-server/wallet/scope, then verify and save. Never send pairing codes to support.
+Unlock Jars on the host and choose **Pair a phone**. Select the permission
+you want to grant for this wallet. **Manage Jars** permits balances, receiving,
+maker controls and payment status. **Manage Jars and send payments** also lets
+the phone review and submit Jars transactions. Access lasts up to 30 days.
+The main wallet, recovery words and pairing controls stay on the host.
 
-The host can revoke individual devices. A Jam lock/restart invalidates its
-memory-only delegation; unlock Jam on the host and create a new phone pairing.
-Forgetting the connection on a phone removes only its local encrypted copy;
-revoke on the host to invalidate any other copy. The host's `jam-pairings`
-directory is private and included in the main-volume backup, but restoring it
-does not restore a restarted Jam daemon's delegation. Installed-host and full
-restore tests remain required. The current candidate's paired send/bond-funding
-flows are not complete and must not be advertised as release-ready.
+Choose **Tor** to use the host's published onion address or **HTTPS** for a
+direct connection. StartOS can include the verified host certificate in the
+code. If a private certificate cannot be verified automatically, use Tor or
+enter a fingerprint you verified on the host. Scan the private QR from the
+phone's Jars page, check the server, wallet and permissions, then choose
+**Verify and save connection**.
+
+To remove access, revoke the phone on the host. Forgetting it on the phone
+clears the local copy. After a Jam lock, restart or restore, unlock Jars on
+the host and create a new pairing. The main-volume backup includes the
+`jam-pairings` records. Jam keeps the active session in memory.
 
 ### Integrated Jars candidates
 
