@@ -83,15 +83,24 @@ Developer ID Application certificate and notarization are still required.
 The existing iOS distribution certificate does not replace Developer ID.
 See [Apple Developer ID](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/).
 
-For Windows public signing, the owner must arrange [Microsoft Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart)
-or another trusted Windows signing provider. Artifact Signing manages its key;
-a locally generated self-signed certificate does not satisfy public trust.
-No enrollment fee or subscription has been purchased.
+The owner approved a self-signed Authenticode publisher for the first Windows
+0.2.0 GitHub beta EXE. Its public certificate has SHA-256 fingerprint
+`50584a1e0f5445accb33b3742a7764475cff461daf65d33ad7635d397c866ca8`.
+The beta release must include the public certificate, a verified RFC 3161
+timestamp, the signed release checksum manifest, and a clear notice that
+Windows does not trust this publisher by default and may display a SmartScreen
+warning. Verify the downloaded EXE with the pinned leaf and verify the timestamp
+chain independently. This beta exception ends with this release.
 
-Windows distribution is MSI or EXE through GitHub Releases only. Do not use the
-Microsoft Store. A self-signed Windows certificate can identify a test artifact,
-but it does not meet the publicly trusted publisher-signing requirement.
+For the approved beta, run `sign_windows_beta.py` on the signing Mac with the
+verified unsigned EXE, its SHA-256 from the build artifact and a new output
+path. Keep the filename `Paperclip-Wallet-0.2.0-windows-x64.exe` in separate
+input and output directories. The helper retrieves the encrypted PKCS#12
+password from the owner's existing Keychain helper, obtains a SHA-256 RFC 3161
+timestamp from DigiCert, then verifies the publisher fingerprint and timestamp
+chain before writing the final installer.
 
-Microsoft Artifact Signing can sign a GitHub-distributed installer without a
-Store listing. The owner must complete its identity verification before public
-trusted signatures can be produced.
+Windows installers are distributed through GitHub Releases. For later releases,
+obtain an Authenticode identity from a publicly trusted Windows signing provider.
+[Microsoft Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart)
+supports GitHub-distributed installers and requires publisher identity verification.
