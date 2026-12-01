@@ -107,6 +107,17 @@ unrelated pin. On the installed candidate, the Jars pairing page could not
 discover the LAN certificate pin automatically, and the host advertised no
 onion endpoint. Physical QR scanning with a real grant remains unverified.
 
+The 0.10.2 Umbrel candidate obtains the local HTTPS certificate from the phone
+API route. An isolated candidate daemon returned the independently verified
+certificate for the physical Umbrel and both valid certificates for StartOS.
+In a separate test, the desktop generated a QR code for an unfunded Jars
+wallet with the fingerprint field empty. Both native mobile clients read the
+code, verified its certificate, read five jars, saved the connection and
+rejected the saved grant after revocation. These tests used Simulator and
+emulator clients. The x86-64 and ARM64 packages passed the wallet-only upgrade,
+bundled Jars discovery and stopped wallet and Jars restore tests.
+[Native package checks](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46714455351)
+
 The AMD64 candidate also passed an isolated test with the installed provider's
 exact 29.5.0.0 image. With pruning enabled and the transaction index disabled,
 the restricted RPC connection created and reloaded a watch-only descriptor
