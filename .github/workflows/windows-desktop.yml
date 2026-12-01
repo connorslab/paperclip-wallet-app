@@ -143,7 +143,7 @@ jobs:
       - name: Verify payment records after restart and restore
         run: >-
           cargo +1.91.0 test --locked -p bark-rest --features web-ui,bark-wallet/sqlite-bundled --lib --
-          restored_uncertain_receipt lost_success_reply
+          restored_uncertain_receipt lost_success_reply original_invoice_review original_onchain_reviews
           relocated_node_records binding_publication_never_replaces killed_owner_assignment
           quotes_survive_restart durable_intent_is_private
       - name: Build the shared daemon with embedded UI and SQLite

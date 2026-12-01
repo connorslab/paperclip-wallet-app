@@ -12,6 +12,34 @@ The release version and date are not assigned yet. The current version numbers
 not a completed unified release. Do not reuse an uploaded build number, rewrite an
 existing release tag, or replace a published binary in place.
 
+## Portable payment recovery, December 1, 2026
+
+The iOS simulator and Android emulator each restored a version 3 archive written
+by the other app, using a synthetic regtest wallet. The restored records covered
+an older warning with no reference, a Lightning node payment and both Bridge
+directions. The tests exercised re-export, isolation from another wallet,
+wrong-owner rejection and duplicate-send guards. Version 1 and 2 archives remain
+readable. A new backup on the original device is needed to include app records
+that those formats omitted.
+
+Restoring a payment reference does not submit or authorize a payment. Use a
+read-only status check on the original node or wallet. A Bridge receive remains
+unresolved until the original node reports the invoice outcome. A Bridge send
+distinguishes proof for the recipient from the funding payment. The backup
+carries per-swap read tokens where available. Device-only node credentials and
+reusable-offer management credentials require separate recovery.
+
+On desktop, StartOS and Umbrel, an older uncertain receipt can recover a
+missing hash or transaction ID from the exact original review. The wallet checks
+the saved request digest before attaching the reference. A later invoice for the
+same offer, amount or recipient cannot establish the outcome of that payment.
+
+The hosted wallet now preserves its payment journals using the platform's
+private atomic writer. The native Windows job passed the restart and restored
+uncertain-payment checks. Installed StartOS and Umbrel whole-volume restore,
+rescan and final-device settlement are still release gates.
+[Windows recovery verification](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46674887771)
+
 ## First-release verification, November 29, 2026
 
 The coordinated release remains on hold. These checks update the November 17
@@ -77,15 +105,15 @@ coordinated scope is iOS, Android, StartOS, Umbrel, Linux, macOS and Windows.
    at `965a3c31` (full package run `44303445337`). Complete combined installed Jam/Tor runtime
    acceptance. No external Python or
    separate Kilombino app may be required for the bundled-host promise.
-3. **Complete portable recovery.** Finish the wallet-bound recovery envelope for
-   older app warnings, remote-node records and Bridge conversions, with an
-   explicit credential portability policy. Test legacy archives, cross-platform
-   restore, wrong-wallet rejection and interruption without replay or restored
-   spending approval. Accept the new typed fresh-Lightning rejection path on
-   final candidates and finish recovery of older receipts without an exact
-   payment reference. Mobile pending-node records now bind the endpoint and
-   implementation, and older unbound records require an explicit original-node
-   review before read-only reconciliation. This is not the portable envelope.
+3. **Accept recovery on final candidates.** Mobile encrypted backups now carry
+   wallet-bound unresolved payment references across iOS and Android. Restore
+   checks the full wallet key and network before installing a profile. Check the
+   final builds against version 1, 2 and 3 archives and exercise interruption,
+   original-node reconnection and confirmed settlement. An older signed BOLT11
+   invoice can identify its payment by hash. Where no exact evidence survives,
+   preserve the uncertain outcome and use independent reconciliation. Reconnect
+   device-only credentials on the destination. Keep installed full-volume
+   restoration and final-device payment acceptance under gates 4 and 5.
 4. **Accept the installed server packages.** On both StartOS and Umbrel, verify
    install, restricted CLN/LND RPC access, Tor/TLS, phone pairing and revocation,
    maker ownership, shutdown and restart. Complete full-volume backup/restore,
@@ -100,8 +128,11 @@ coordinated scope is iOS, Android, StartOS, Umbrel, Linux, macOS and Windows.
    further authorization is required before exceeding the total.
 6. **Accept physical signing and device UX.** Complete physical XBT Krux and
    XBT SeedSigner camera/signing round trips, wallet switching, five Jars paths
-   and hardware-funded flows. Resolve and verify cold-bond CLTV review/signing
-   support rather than inferring it from QR transport or server-wallet withdrawal.
+   and hardware-funded flows. Verify the full cold-bond CLTV review and signing
+   flow on XBT Krux. XBT SeedSigner cold-bond withdrawal is outside the first
+   release's supported features. Verify its “not compatible” notice and the
+   absence of a withdrawal action for external keys; ordinary SeedSigner sends
+   and hosted Jam withdrawals still need their own acceptance.
    Accept real iPhone/Duo and Android/foldable behavior, hinge/orientation changes,
    large text and screen readers. Verify installed desktop default-browser,
    keyboard/accessibility and compact-window behavior on the supported OS matrix.
