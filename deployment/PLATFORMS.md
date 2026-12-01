@@ -193,7 +193,9 @@ New Umbrel candidates require both `--image` and `--jam-image`, each pinned to a
 verified multi-architecture digest. The image workflow tests the Jars companion
 on each architecture and retains its pin as `jam-image.txt`. Omitting the
 companion is an error; it must not produce a wallet with a dead Jars setup page.
-The Umbrel package version is 0.10.1 and the wallet daemon version is 0.10.0.
+The Umbrel package version is 0.10.2 and the wallet daemon version is 0.10.0.
+On umbrelOS 2.0, local HTTPS phone pairing verifies Umbrel's published
+certificate and includes the leaf fingerprint in the Jars pairing code.
 Its default node dependency is `kilombino-bitcoin-knots`. Jars checks wallet
 RPC through its restricted filter before starting. On a freshly installed
 node, Jars also waits until Knots has validated blocks past BLAKE2b activation.

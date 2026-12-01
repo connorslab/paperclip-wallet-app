@@ -162,10 +162,12 @@ async fn verified_pairing_pin(endpoint: &str, published: &[reqwest::Url], ca: &s
 		if !addresses.is_empty() { client = client.resolve_to_addrs(host, &addresses); }
 	}
 	let client = client.build()?;
-	// HEAD obtains the peer certificate without fetching a wallet page. HTTP
-	// status does not affect TLS verification; redirects are never followed.
-	let response = client.head(url).send().await.context("Could not verify the host certificate")?;
-	ensure!(!response.status().is_redirection(), "Use the host's final HTTPS address");
+	// Umbrel redirects the wallet homepage to its owner login. Probe the
+	// phone's actual route without a grant, cookie, request body or redirect.
+	let response = client.head(url.join("/api/v1/paired-jars/request")?).send().await
+		.context("Could not verify the host certificate")?;
+	ensure!(response.status().is_success() || matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::METHOD_NOT_ALLOWED),
+		"The host did not expose the phone pairing endpoint");
 	let certificate = response.extensions().get::<reqwest::tls::TlsInfo>()
 		.and_then(|info| info.peer_certificate()).context("Host certificate unavailable")?;
 	Ok(sha256::Hash::hash(certificate).to_string())
@@ -297,7 +299,7 @@ mod tests {
 	async fn pairing_https_verifies_chain_hostname_and_leaf_without_credentials() {
 		let (pin, request) = pairing_tls_probe("localhost", PAIRING_CA, "401 Unauthorized").await;
 		assert_eq!(pin.unwrap(), sha256::Hash::hash(PAIRING_CERT).to_string());
-		assert!(request.starts_with("HEAD / HTTP/1.1"));
+		assert!(request.starts_with("HEAD /api/v1/paired-jars/request HTTP/1.1"));
 		assert!(!request.to_ascii_lowercase().contains("authorization:"));
 		assert!(!request.to_ascii_lowercase().contains("cookie:"));
 		let (mdns, _) = pairing_tls_probe("pairing-fixture.local", PAIRING_CA, "200 OK").await;
@@ -309,6 +311,10 @@ mod tests {
 		assert!(wrong_root.is_err()); assert!(request.is_empty());
 		let (redirect, _) = pairing_tls_probe("localhost", PAIRING_CA, "302 Found").await;
 		assert!(redirect.is_err());
+		let (post_only, _) = pairing_tls_probe("localhost", PAIRING_CA, "405 Method Not Allowed").await;
+		assert_eq!(post_only.unwrap(), sha256::Hash::hash(PAIRING_CERT).to_string());
+		let (missing_route, _) = pairing_tls_probe("localhost", PAIRING_CA, "404 Not Found").await;
+		assert!(missing_route.is_err());
 		assert!(verified_pairing_pin("https://127.0.0.1:1/", &[], PAIRING_CA, None).await.unwrap_err().to_string().contains("not published"));
 		assert!(verified_pairing_pin("https://localhost/", &[https_origin("https://localhost/").unwrap()], "", None).await.is_err());
 	}

@@ -14,6 +14,39 @@ spec.loader.exec_module(packaging)
 
 
 class PackageTest(unittest.TestCase):
+    def test_umbrel_exports_only_its_public_pairing_trust(self):
+        image = 'example.invalid/paperclip:test@sha256:' + 'a' * 64
+        fixture = Path(__file__).resolve().parents[1] / 'bark-rest/src/api/v1/joinblaket/fixtures/pairing-ca.pem'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / 'app-data' / 'paperclip-wallet'
+            out.parent.mkdir()
+            packaging.package('umbrel', image, out, jam_image=image)
+            ingress = root / 'lan-ingress'
+            ingress.mkdir()
+            ca = ingress / 'ca.pem'
+            metadata = ingress / 'server-sans.json'
+            ca.write_text(fixture.read_text() + '\nignored trailing data\n')
+            metadata.write_text(json.dumps({'dns': ['localhost', 'paperclip.local', 'paperclip.local', 'https://other.local'],
+                                            'ips': ['127.0.0.1', '192.168.1.4', '010.0.0.1', '224.0.0.1', '999.0.0.1']}))
+
+            def load_exports(target='paperclip-wallet'):
+                env = dict(PATH=os.environ['PATH'], UMBREL_ROOT=str(root), EXPORTS_APP_DIR=str(out),
+                           EXPORTS_APP_ID='paperclip-wallet', app=target)
+                command = 'set -eu; source "$EXPORTS_APP_DIR/exports.sh"; printf "%s\\0%s" "${APP_PAPERCLIP_JARS_PAIRING_HTTPS_ORIGINS-}" "${APP_PAPERCLIP_JARS_PAIRING_CA_PEM-}"'
+                return subprocess.check_output(['bash', '-c', command], env=env).decode().split('\0')
+
+            origins, exported_ca = load_exports()
+            self.assertEqual(json.loads(origins), ['https://paperclip.local:38180/', 'https://192.168.1.4:38180/'])
+            self.assertEqual(exported_ca, fixture.read_text().strip())
+            self.assertEqual(load_exports('another-app'), ['', ''])
+            metadata.write_text('not-json')
+            self.assertEqual(load_exports(), ['[]', ''])
+            ca.unlink()
+            ca.symlink_to(fixture)
+            metadata.write_text('{"dns":["paperclip.local"],"ips":[]}')
+            self.assertEqual(load_exports(), ['[]', ''])
+
     def test_manifest_security_and_backup_contracts(self):
         with tempfile.TemporaryDirectory() as directory:
             # Synthetic reference used only for generator tests, never published.
@@ -70,6 +103,10 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(companion['entrypoint'][-1], '/usr/local/lib/paperclip/umbrel-jars-start.py')
             self.assertTrue((out / 'hooks/umbrel-jars-start.py').is_file())
             self.assertEqual(wallet['environment']['BARKD_JARS_PAIRING_ONION'], '${APP_HIDDEN_SERVICE:-}')
+            for field in ('HTTPS_ORIGINS', 'CA_PEM'):
+                key = 'BARKD_JARS_PAIRING_' + field
+                self.assertEqual(wallet['environment'][key], '${APP_PAPERCLIP_JARS_PAIRING_' + field + ':-}')
+                self.assertFalse(any(key in service.get('environment', {}) for name, service in services.items() if name != 'wallet'))
             self.assertEqual(wallet['environment']['BARKD_JOINBLAKET_URL'], 'https://localhost:28183')
             self.assertIn('${APP_DATA_DIR}/jam-public:/run/paperclip-jam-public:ro', wallet['volumes'])
             self.assertFalse(any('/jam:' in volume or '/jam-rpc:' in volume for volume in wallet['volumes']))
@@ -83,7 +120,7 @@ class PackageTest(unittest.TestCase):
             self.assertNotIn('PROXY_AUTH_ADD', services['app_proxy']['environment'])
             manifest = json.loads((out / 'umbrel-app.yml').read_text())
             self.assertEqual(manifest['dependencies'], ['kilombino-bitcoin-knots'])
-            self.assertEqual(manifest['version'], '0.10.1')
+            self.assertEqual(manifest['version'], '0.10.2')
             for volume in ('data', 'jam', 'jam-rpc', 'jam-public'):
                 self.assertTrue((out / volume).is_dir())
 

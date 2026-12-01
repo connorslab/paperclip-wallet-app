@@ -52,6 +52,8 @@ def add_bundled_jam(directory, image, app, node_app):
     # wallet UI down or prevent users reaching recovery and connection settings.
     wallet['volumes'].append('${APP_DATA_DIR}/jam-public:/run/paperclip-jam-public:ro')
     wallet['environment']['BARKD_JARS_PAIRING_ONION'] = '${APP_HIDDEN_SERVICE:-}'
+    wallet['environment']['BARKD_JARS_PAIRING_HTTPS_ORIGINS'] = '${APP_PAPERCLIP_JARS_PAIRING_HTTPS_ORIGINS:-}'
+    wallet['environment']['BARKD_JARS_PAIRING_CA_PEM'] = '${APP_PAPERCLIP_JARS_PAIRING_CA_PEM:-}'
     wallet['environment'].update(BARKD_JOINBLAKET_URL='https://localhost:28183',
         BARKD_JOINBLAKET_CA_FILE='/run/paperclip-jam-public/cert.pem',
         PAPERCLIP_NODE_RPC_URL='${' + host_var + ':+${' + prefix + '_RPC_PORT:+http://' + host + ':' + port + '}}',

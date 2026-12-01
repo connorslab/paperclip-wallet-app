@@ -327,6 +327,13 @@ or manual fingerprint copy is needed for this path. Unknown roots, hostname
 mismatches and redirects fail closed. Missing trust never enables insecure TLS.
 A changed certificate requires a fresh code from the verified host.
 
+On Umbrel 2.0, the app reads the same public local CA as the owner dashboard
+and the host's published LAN names and addresses when Umbrel renders Compose.
+Only the wallet receives these public values. The package probes the phone API
+without credentials so the homepage can keep its normal owner-login redirect.
+If the Umbrel CA is reset, recreate the Paperclip container using the app manager
+to load the new public root, then generate a fresh pairing code.
+
 The shared web UI used by Umbrel and Windows also fills available HTTPS addresses,
 hides manual fingerprint entry under Advanced certificate settings, clears trust
 when the address changes, and rejects stale discovery results. Umbrel continues

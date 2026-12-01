@@ -30,6 +30,7 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
     out = Path(destination)
     out.mkdir(parents=True, exist_ok=False)
     if platform == 'umbrel':
+        shutil.copyfile(root / 'deployment/umbrel-exports.sh', out / 'exports.sh')
         (out / 'hooks').mkdir()
         shutil.copyfile(root / 'deployment/umbrel-pre-start', out / 'hooks/pre-start')
         (out / 'hooks/pre-start').chmod(0o755)
@@ -37,14 +38,14 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
         (out / 'hooks/umbrel-jars-start.py').chmod(0o644)
         write(out / 'umbrel-app.yml', {
             'manifestVersion': 1, 'id': app, 'name': 'Paperclip Wallet Beta', 'tagline': 'On-chain, Ark, and Lightning for XBT',
-            'category': 'bitcoin', 'version': '0.10.1', 'port': 38180,
+            'category': 'bitcoin', 'version': '0.10.2', 'port': 38180,
             'description': 'Beta XBT wallet preset to https://ark.paperclip-xbt.xyz. Configure your compatible XBT blockchain backend. Check live service status before funding. Back up the complete wallet.',
             'developer': 'Paperclip', 'website': 'https://github.com/connorslab/paperclip-wallet-app',
             'repo': 'https://github.com/connorslab/paperclip-wallet-app',
             'support': 'https://github.com/connorslab/paperclip-wallet-app/issues',
             'icon': 'https://raw.githubusercontent.com/connorslab/paperclip-wallet-app/main/web/icon.svg', 'dependencies': [], 'gallery': [], 'path': '', 'defaultUsername': '',
             'deterministicPassword': True, 'submitter': 'Paperclip',
-            'releaseNotes': 'Adds the bundled Jars wallet and connects it to the installed BLAKE2b node. Make a complete backup before upgrading. After the update, include the main wallet and all three Jars directories in backups.'
+            'releaseNotes': 'On umbrelOS 2.0, Pair a phone now verifies your local HTTPS certificate and includes its fingerprint in the Jars QR code. Back up the main wallet and all three Jars directories before upgrading.'
         })
         write(out / 'docker-compose.yml', {'services': {
             'app_proxy': {'environment': {'APP_HOST': app + '_wallet_1', 'APP_PORT': '3000'}},
