@@ -40,6 +40,9 @@ publishes. Keep the exact native/source hashes with each candidate. The script
 does not turn a development native library into a release library or certify
 payment, restore or upgrade acceptance.
 
+After publishing each signed Android beta on GitHub, stage the same APK for
+the official F-Droid feed. [Android beta feed update](../fdroid/README.md)
+
 ## Linux and release manifests
 
 Use the Paperclip Holdings LLC key and signing subkey specified in
