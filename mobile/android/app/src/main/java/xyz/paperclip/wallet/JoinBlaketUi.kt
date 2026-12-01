@@ -387,7 +387,6 @@ internal fun JoinBlaketPage(state: JoinBlaketUiState) {
 								Text("1. Fund a jar and wait for confirmation. 2. Choose confirmed coins from one jar to fund a bond. 3. Refresh and review your maker terms.")
 							}
 							if (showBond) {
-								message?.let { Text(it) }
                                 TextButton(enabled = !busy, onClick = { run { bondInventory = null; bondInventory = checkNotNull(client).bonds(checkNotNull(authorization)) } }) { Text("Check existing bonds") }
                                 bondInventory?.let { inventory ->
                                     if (inventory.bonds.isEmpty()) Text("No bond coins found in this Jam wallet.")
