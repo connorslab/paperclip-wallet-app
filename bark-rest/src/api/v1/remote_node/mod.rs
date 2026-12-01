@@ -10,7 +10,7 @@ mod tests;
 #[cfg(test)]
 mod live_tests;
 
-use std::{collections::HashMap, io::Write, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 
 use anyhow::{Context, ensure};
 use ark::mailbox::MailboxIdentifier;
@@ -80,12 +80,7 @@ fn private_dir(path: &Path) -> anyhow::Result<()> {
 }
 fn save(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
 	ensure!(!path.is_symlink(), "Node storage must not be a symbolic link");
-	let parent = path.parent().context("Node storage unavailable")?;
-	let mut file = tempfile::NamedTempFile::new_in(parent).context("Could not save node state")?;
-	file.write_all(&serde_json::to_vec(value)?)?; file.as_file().sync_all()?;
-	file.persist(path).map_err(|_| anyhow::anyhow!("Could not commit node state"))?;
-	std::fs::File::open(parent)?.sync_all()?;
-	Ok(())
+	super::write_host_record(path, &serde_json::to_vec(value)?).context("Could not commit node state")
 }
 fn load<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
 	ensure!(!path.is_symlink(), "Node storage must not be a symbolic link");

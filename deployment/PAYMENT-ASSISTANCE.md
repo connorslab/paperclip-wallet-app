@@ -47,11 +47,14 @@ Acknowledging a result never changes its settlement state. Changed payloads are 
 late request cannot send after the UI reported that it was not submitted.
 
 Receipts are scoped to the hash of the wallet's network and full public mailbox identity.
-Files are atomically replaced and synced with mode 0600, in mode 0700 directories;
-a process lock and request mutex serialize dispatch. Request bodies, credentials,
-seeds and private keys are not stored in these receipts. Include the complete
-`submissions` directory in server volume backups. Wallet deletion refuses an
-unresolved receipt. Corrupt or unrecognized receipts fail closed.
+The host commits each receipt by atomic replacement. Unix syncs the replacement
+and its directory with owner-only permissions. Windows flushes the private file
+handle before and after the native rename and restricts its ACL to the owner
+and SYSTEM. A process lock and request mutex serialize dispatch. Receipts omit
+request bodies, credentials, seeds and private keys. A complete host backup
+includes the `submissions` directory for each wallet. Restore private filesystem
+permissions along with the data. Wallet deletion refuses an unresolved receipt.
+Corrupt or unrecognized receipts fail closed.
 
 Ark, Lightning, offboarding, refresh, reviewed on-chain sends, replacements,
 boarding and exit claims record an exact engine reference before committing funds.

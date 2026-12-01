@@ -8,7 +8,7 @@ mod protocol;
 #[cfg(test)]
 mod tests;
 
-use std::{future::Future, io::Write, path::{Path, PathBuf}, sync::{Arc, OnceLock}, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{future::Future, path::{Path, PathBuf}, sync::{Arc, OnceLock}, time::{Duration, SystemTime, UNIX_EPOCH}};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
@@ -89,10 +89,7 @@ fn save(root: &Path, record: &Record) -> anyhow::Result<()> {
 	ensure!(!path.is_symlink(), "Bridge storage cannot be a symbolic link");
 	let bytes = serde_json::to_vec(record)?;
 	ensure!(bytes.len() <= 16384, "Invalid bridge record size");
-	let mut file = tempfile::NamedTempFile::new_in(root)?;
-	file.write_all(&bytes)?; file.as_file().sync_all()?;
-	file.persist(path).map_err(|_|anyhow::anyhow!("Could not save bridge quote. Do not pay its invoice"))?;
-	std::fs::File::open(root)?.sync_all()?; Ok(())
+	super::write_host_record(&path, &bytes).context("Could not save bridge quote. Do not pay its invoice")
 }
 fn load(root: &Path, file: &Path) -> anyhow::Result<Record> {
 	ensure!(!file.is_symlink() && std::fs::metadata(file)?.len() <= 16384, "Invalid bridge storage");

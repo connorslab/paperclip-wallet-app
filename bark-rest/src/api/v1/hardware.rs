@@ -1,6 +1,6 @@
 //! Public-only QR accounts. Each account has its own database and signing request.
 //! All signatures use the same reviewed-transaction verifier as the mobile apps.
-use std::{collections::HashMap, io::Write, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 
 use anyhow::{Context, ensure};
 use axum::{Json, Router, extract::{DefaultBodyLimit, State}, http::{HeaderMap, StatusCode, header}, routing::{get, post}};
@@ -97,11 +97,7 @@ fn private_dir(path: &Path) -> anyhow::Result<()> {
 }
 fn save(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
 	ensure!(!path.is_symlink(), "Public wallet storage must not be a symbolic link");
-	let mut file = tempfile::NamedTempFile::new_in(path.parent().context("Account directory missing")?)?;
-	file.write_all(&serde_json::to_vec(value)?)?; file.as_file().sync_all()?;
-	file.persist(path).map_err(|_| anyhow::anyhow!("Could not save public wallet"))?;
-	std::fs::File::open(path.parent().context("Account directory missing")?)?.sync_all()?;
-	Ok(())
+	super::write_host_record(path, &serde_json::to_vec(value)?).context("Could not save public wallet")
 }
 fn read_account(root: &Path, id: &str, network: Network) -> anyhow::Result<Account> {
 	let account = read_stored_account(root, id, network)?;

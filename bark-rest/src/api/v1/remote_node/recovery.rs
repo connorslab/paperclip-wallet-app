@@ -1,7 +1,7 @@
 //! Explicit owner assignment for pre-v2 node records. Never moves credentials,
 //! changes payment outcomes, contacts a node or executes a payment.
 use super::*;
-use std::io::Read;
+use std::io::{Read, Write};
 
 const BINDING: &str = "paperclip-owner-v2.json";
 const STAGING: &str = ".node-owner-staging";
@@ -132,8 +132,8 @@ fn publish_binding(file: tempfile::NamedTempFile, target: &Path) -> anyhow::Resu
 	#[cfg(target_os = "windows")]
 	{
 		// tempfile uses MoveFileExW without MOVEFILE_REPLACE_EXISTING here.
-		// Windows private-directory and durable-directory acceptance is separate.
-		file.persist_noclobber(target).map_err(|_| anyhow::anyhow!("Owner assignment was not confirmed. Check the saved connection before another review"))?;
+		// Flush the renamed handle before reporting the binding as durable.
+		file.persist_noclobber(target).map_err(|_| anyhow::anyhow!("Owner assignment was not confirmed. Check the saved connection before another review"))?.sync_all()?;
 	}
 	#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple", target_os = "windows")))]
 	{
@@ -164,6 +164,7 @@ fn commit_with_checkpoint(scope: &StorageScope, sessions: &mut Sessions, input: 
 	// an empty or partial file here; never read it as a binding or delete history
 	// to unblock recovery. A fresh explicit review can stage a new candidate.
 	let staging = scope.base.join(STAGING); private_dir(&staging)?;
+	#[cfg(unix)]
 	std::fs::File::open(&scope.base)?.sync_all()?;
 	let mut file = tempfile::NamedTempFile::new_in(&staging)?;
 	checkpoint(AssignmentStage::Created);
@@ -171,8 +172,11 @@ fn commit_with_checkpoint(scope: &StorageScope, sessions: &mut Sessions, input: 
 	checkpoint(AssignmentStage::Staged);
 	publish_binding(file, &root.join(BINDING))?;
 	checkpoint(AssignmentStage::Published);
-	std::fs::File::open(&root)?.sync_all()?;
-	std::fs::File::open(&staging)?.sync_all()?;
+	#[cfg(unix)]
+	{
+		std::fs::File::open(&root)?.sync_all()?;
+		std::fs::File::open(&staging)?.sync_all()?;
+	}
 	checkpoint(AssignmentStage::Durable);
 	sessions.reviews.remove(&root);
 	Ok(json!({"assigned":true}))
@@ -333,7 +337,8 @@ mod tests {
 			if kind.is_dir() { copy_fixture_tree(&entry.path(), &target); }
 			else {
 				assert!(kind.is_file(), "The fixture must not contain links or special files");
-				std::fs::copy(entry.path(), target).unwrap();
+				// A restore on Windows must recreate owner-only ACLs, including for lock files.
+				bark::fs_perms::write_atomic_owner_only(&target, &std::fs::read(entry.path()).unwrap()).unwrap();
 			}
 		}
 	}

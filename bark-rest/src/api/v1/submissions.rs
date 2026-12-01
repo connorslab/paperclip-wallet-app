@@ -2,7 +2,7 @@
 //! operation is never executed again merely because the HTTP response was lost.
 pub(super) mod bridge;
 
-use std::{future::Future, io::Write, path::{Path, PathBuf}, sync::Arc, time::Duration};
+use std::{future::Future, path::{Path, PathBuf}, sync::Arc, time::Duration};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
@@ -184,11 +184,7 @@ fn save(root: &Path, record: &Record) -> anyhow::Result<()> {
 	ensure!(!path.is_symlink(), "Submission storage cannot be a symbolic link");
 	let bytes = serde_json::to_vec(record)?;
 	ensure!(bytes.len() as u64 <= MAX_RECORD_BYTES, "Submission receipt is too large");
-	let mut file = tempfile::NamedTempFile::new_in(root)?;
-	file.write_all(&bytes)?; file.as_file().sync_all()?;
-	file.persist(path).map_err(|_| anyhow::anyhow!("Could not save submission receipt"))?;
-	std::fs::File::open(root)?.sync_all()?;
-	Ok(())
+	super::write_host_record(&path, &bytes).context("Could not save submission receipt")
 }
 fn load(path: &Path) -> anyhow::Result<Record> {
 	ensure!(!path.is_symlink() && std::fs::metadata(path)?.len() <= MAX_RECORD_BYTES, "Invalid submission storage");
@@ -435,6 +431,31 @@ mod tests {
 		for n in [1,2] {
 			assert!(once(dir.path(), &request(n), (None,None), |_| async { panic!("must not replay") }).await.is_err());
 		}
+	}
+
+	#[tokio::test]
+	async fn restored_uncertain_receipt_blocks_both_original_and_new_submissions() {
+		let original = tempfile::tempdir().unwrap();
+		let request_id = request(1).id;
+		let payment_hash = "ef".repeat(32);
+		let submitted = payment_hash.clone();
+		assert!(once(original.path(), &request(1), (None, None), |receipt| async move {
+			receipt.started(None, Some(submitted))?;
+			anyhow::bail!("lost reply")
+		}).await.is_err());
+		let restored = tempfile::tempdir().unwrap();
+		let receipt = path(original.path(), &request_id).unwrap();
+		std::fs::copy(receipt, path(restored.path(), &request_id).unwrap()).unwrap();
+		drop(original);
+		let saved = load_or_close_unused(restored.path(), &request_id).unwrap();
+		assert!(saved.initiated && needs_review(&saved));
+		assert_eq!(saved.payment_hash.as_deref(), Some(payment_hash.as_str()));
+		for id in [1, 2] {
+			assert!(once(restored.path(), &request(id), (None, None), |_| async {
+				panic!("a restored receipt cannot authorize a payment")
+			}).await.is_err());
+		}
+		assert_eq!(records(restored.path()).unwrap().len(), 1);
 	}
 
 	#[tokio::test]

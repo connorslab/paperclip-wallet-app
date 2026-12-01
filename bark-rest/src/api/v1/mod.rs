@@ -27,6 +27,17 @@ use axum::Router;
 use crate::ServerState;
 use crate::auth::authed_router;
 
+/// Host receipts and credentials must be committed before dispatch. Windows
+/// flushes the private file handle on both sides of its native atomic rename.
+/// On Unix the directory entry also needs an fsync after replacement.
+#[cfg(feature = "web-ui")]
+fn write_host_record(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+	bark::fs_perms::write_atomic_owner_only(path, bytes)?;
+	#[cfg(unix)]
+	std::fs::File::open(path.parent().ok_or_else(|| anyhow::anyhow!("Missing record directory"))?)?.sync_all()?;
+	Ok(())
+}
+
 pub fn router(state: &Arc<ServerState>) -> Router<Arc<ServerState>> {
 	let router = Router::new()
 		.nest("/lightning", authed_router(state, lightning::router()))

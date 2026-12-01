@@ -1,7 +1,7 @@
 //! Revocable, wallet-bound mobile access. A Jars grant is never a barkd token.
 //! Only the owner's authenticated UI can create or revoke grants. The raw Jam
 //! credential stays in private host storage, and new operations default to denied.
-use std::{io::Write, path::{Path, PathBuf}, sync::Arc};
+use std::{path::{Path, PathBuf}, sync::Arc};
 
 use anyhow::{Context, ensure};
 use axum::{Json, Router, extract::{DefaultBodyLimit, Query, State}, http::{HeaderMap, StatusCode, header}, routing::{get, post}};
@@ -75,12 +75,7 @@ fn load(root: &Path) -> anyhow::Result<Vec<Record>> {
 fn save(root: &Path, records: &[Record]) -> anyhow::Result<()> {
 	let target = root.join("grants.json");
 	ensure!(!target.is_symlink(), "Invalid pairing storage");
-	let mut file = tempfile::NamedTempFile::new_in(root).context("Could not save pairing")?;
-	file.write_all(&serde_json::to_vec(records)?)?;
-	file.as_file().sync_all()?;
-	file.persist(target).map_err(|_| anyhow::anyhow!("Could not save pairing"))?;
-	std::fs::File::open(root)?.sync_all()?;
-	Ok(())
+	super::super::write_host_record(&target, &serde_json::to_vec(records)?).context("Could not save pairing")
 }
 fn credential(headers: &HeaderMap) -> anyhow::Result<String> {
 	ensure!(headers.get_all(header::AUTHORIZATION).iter().count() == 1, "Pair this device again");
@@ -255,7 +250,7 @@ async fn request(State(state): State<Arc<ServerState>>, headers: HeaderMap, Json
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use std::{io::Read, net::TcpListener, thread, time::Duration};
+	use std::{io::{Read, Write}, net::TcpListener, thread, time::Duration};
 	use base64::Engine;
 	const PAIRING_CA: &str = include_str!("fixtures/pairing-ca.pem");
 	const PAIRING_CERT: &[u8] = include_bytes!("fixtures/pairing-leaf.der");

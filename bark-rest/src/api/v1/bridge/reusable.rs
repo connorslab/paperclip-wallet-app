@@ -1,6 +1,6 @@
 //! Reusable offers are receive routes, not funding authorizations. Persist the
 //! management key before registration and never expose it in normal responses.
-use std::{io::Write, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use anyhow::{Context, ensure};
 use ark::lightning::Offer;
@@ -59,9 +59,7 @@ fn path(root: &Path, id: &str) -> anyhow::Result<std::path::PathBuf> {
 fn save(root: &Path, row: &Record) -> anyhow::Result<()> {
 	let path = path(root, &row.id())?; ensure!(!path.is_symlink(), "Invalid offer storage");
 	let bytes = serde_json::to_vec(row)?; ensure!(bytes.len() <= 65536, "Offer record too large");
-	let mut file = tempfile::NamedTempFile::new_in(root)?;
-	file.write_all(&bytes)?; file.as_file().sync_all()?; file.persist(path).map_err(|_|anyhow::anyhow!("Could not save offer; keep its management key"))?;
-	std::fs::File::open(root)?.sync_all()?; Ok(())
+	super::super::write_host_record(&path, &bytes).context("Could not save offer; keep its management key")
 }
 fn load(root: &Path, id: &str) -> anyhow::Result<Record> {
 	let file = path(root,id)?;

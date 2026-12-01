@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['codex/cross-platform-parity']
-    paths: ['.github/workflows/windows-desktop.yml', 'deployment/desktop/windows/**', 'deployment/desktop/linux/launcher.py', 'deployment/desktop/managed_daemon.py', 'deployment/desktop/pipe_io.py', 'deployment/desktop/test_pipe_io.py', 'deployment/desktop/test_native_daemon.py', 'deployment/jam/paperclip_jam/journal.py', 'deployment/jam/test_journal.py', 'deployment/jam/paperclip_jam/hosting.py', 'deployment/jam/test_runtime_lock.py', 'deployment/jam/test_certificate_handoff.py', 'deployment/jam/install_windows_storage.py', 'deployment/jam/install_windows_wallet_ops.py', 'deployment/jam/install_windows_metadata.py', 'deployment/jam/install_windows_utxo_metadata.py', 'deployment/jam/install_windows_history.py', 'deployment/jam/install_windows_bond_registry.py', 'deployment/jam/desktop-entry.py', 'deployment/jam/paperclip_jam/windows_history.py', 'deployment/jam/paperclip_jam/windows_metadata.py', 'deployment/jam/paperclip_jam/windows_wallet_ops.py', 'deployment/jam/paperclip_jam/windows_storage.py', 'bark/src/lock_manager/**', 'bark/Cargo.toml', 'bark-common/**', 'bark-cli/**', 'bark-rest/src/profiles.rs', 'bark-rest/src/lib.rs', 'scripts/test-hot-profiles-daemon.py', 'Cargo.lock']
+    paths: ['.github/workflows/windows-desktop.yml', 'deployment/desktop/windows/**', 'deployment/desktop/linux/launcher.py', 'deployment/desktop/managed_daemon.py', 'deployment/desktop/pipe_io.py', 'deployment/desktop/test_pipe_io.py', 'deployment/desktop/test_native_daemon.py', 'deployment/jam/paperclip_jam/journal.py', 'deployment/jam/test_journal.py', 'deployment/jam/paperclip_jam/hosting.py', 'deployment/jam/test_runtime_lock.py', 'deployment/jam/test_certificate_handoff.py', 'deployment/jam/install_windows_storage.py', 'deployment/jam/install_windows_wallet_ops.py', 'deployment/jam/install_windows_metadata.py', 'deployment/jam/install_windows_utxo_metadata.py', 'deployment/jam/install_windows_history.py', 'deployment/jam/install_windows_bond_registry.py', 'deployment/jam/desktop-entry.py', 'deployment/jam/paperclip_jam/windows_history.py', 'deployment/jam/paperclip_jam/windows_metadata.py', 'deployment/jam/paperclip_jam/windows_wallet_ops.py', 'deployment/jam/paperclip_jam/windows_storage.py', 'bark/src/lock_manager/**', 'bark/Cargo.toml', 'bark-common/**', 'bark-cli/**', 'bark-rest/src/**', 'scripts/test-hot-profiles-daemon.py', 'Cargo.lock']
 permissions:
   contents: read
 jobs:
@@ -140,6 +140,12 @@ jobs:
             windows-native-
       - name: Verify native private files and atomic replacement
         run: cargo +1.91.0 test --locked -p bark-common --lib fs_perms
+      - name: Verify payment records after restart and restore
+        run: >-
+          cargo +1.91.0 test --locked -p bark-rest --features web-ui,bark-wallet/sqlite-bundled --lib --
+          restored_uncertain_receipt lost_success_reply
+          relocated_node_records binding_publication_never_replaces killed_owner_assignment
+          quotes_survive_restart durable_intent_is_private
       - name: Build the shared daemon with embedded UI and SQLite
         run: cargo +1.91.0 build --locked -p bark-cli --bin paperclip-walletd --features barkd-web-ui,sqlite-bundled
       - name: Retain compiled dependencies for subsequent native test fixes
