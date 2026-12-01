@@ -17,6 +17,7 @@ const runningControls = new Map();
 function resetWalletControls() {
   for (const button of runningControls.keys()) button.disabled=false;
   runningControls.clear();
+  showReferenceRecovery(null);
 }
 async function api(path, body, method, signal) {
   const account = globalThis.PaperclipAccounts?.selectedId || '', generation = globalThis.PaperclipAccounts?.generation ?? 0;
@@ -332,7 +333,55 @@ function uncertainKey() {
 function submissionWarning(uncertain) {
   uncertainMutation = uncertain; sessionWrite(uncertainKey(), uncertain ? '1' : null);
   $('submission-warning').hidden = !uncertain;
+  if (!uncertain) showReferenceRecovery(null);
 }
+const referenceFields = new Map([
+  ['lightning/pay', [['destination','Original signed invoice'],['amount_sat','Original recipient amount (sats)'],['max_total_sat','Original total debit (sats)']]],
+  ['onchain/send/commit', [['request_id','Original transaction ID'],['total_sat','Original total debit (sats)']]],
+  ['onchain/replacement/commit', [['replacement_txid','Replacement transaction ID'],['new_fee_sat','Reviewed replacement fee (sats)']]],
+  ['boards/commit', [['request_id','Boarding transaction ID'],['amount_sat','Original boarding amount (sats)'],['total_sat','Original total debit (sats)']]]
+]);
+let referenceRecovery = null;
+function showReferenceRecovery(record) {
+  const details = $('submission-reference'), fields = $('submission-reference-fields');
+  if (!record || !record.missing_review_reference || !referenceFields.has(record.operation) || globalThis.PaperclipAccounts?.selectedId) {
+    referenceRecovery = null; fields.replaceChildren(); details.hidden = true; details.open = false;
+    return;
+  }
+  if (referenceRecovery?.id === record.id && referenceRecovery.operation === record.operation && currentWallet(referenceRecovery.context)) return;
+  referenceRecovery = {id:record.id, operation:record.operation, context:walletContext()};
+  fields.replaceChildren(); details.open = false; details.hidden = false;
+  $('submission-reference-help').textContent = record.operation === 'lightning/pay'
+    ? 'If you originally paid a signed invoice, enter it and the amounts from that review. A matching review lets the wallet look up the payment. Offers and Lightning addresses do not identify a single payment.'
+    : 'Enter the transaction ID and amounts from the original review. A matching review lets the wallet look up that transaction.';
+  for (const [name, title] of referenceFields.get(record.operation)) {
+    const label = document.createElement('label'), input = document.createElement('input');
+    label.textContent = title; input.name = name; input.required = true; input.spellcheck = false;
+    if (name.endsWith('_sat')) { input.inputMode = 'numeric'; input.pattern = '[0-9]+'; }
+    label.append(input); fields.append(label);
+  }
+}
+$('submission-reference-form').onsubmit = event => {
+  event.preventDefault();
+  run(event.submitter, async () => {
+    const recovery = referenceRecovery;
+    if (!token || !recovery || !currentWallet(recovery.context)) throw new Error('Reopen the original wallet to check this payment.');
+    const body = {};
+    for (const [name] of referenceFields.get(recovery.operation)) {
+      const value = event.target.elements.namedItem(name).value.trim();
+      if (name.endsWith('_sat')) {
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error('Enter the whole satoshi amounts from your original review.');
+        body[name] = Number(value);
+      } else { body[name] = value; }
+    }
+    if (recovery.operation === 'lightning/pay') body.comment = null;
+    const record = await api('submissions/reference', {id:recovery.id, operation:recovery.operation, body});
+    if (!token || !currentWallet(recovery.context)) return;
+    if (record?.id !== recovery.id || record.operation !== recovery.operation || !(record.payment_hash || record.txid)) throw new Error('Could not verify the original review. Check the saved status.');
+    showReferenceRecovery(null);
+    await syncSubmissions(true);
+  });
+};
 async function acknowledgeSubmission(id) {
   const record = await api('submissions/ack', {id});
   if (record?.id !== id || record.acknowledged !== true) throw new Error('Could not confirm receipt of this result. Check saved status.');
@@ -348,13 +397,14 @@ async function syncSubmissions(check = false) {
   if (!localId && history.pending.length) sessionWrite(submissionKey(), history.pending[0].id);
   const ids = new Set(history.pending.map(record => record.id));
   if (localId) ids.add(localId);
-  let unresolved = false, recovered = null;
+  let unresolved = false, recovered = null, missingReference = null;
   for (const id of ids) {
     if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Saved payment reference is invalid.');
     const record = check || id === localId ? await api('submissions/check', {id}) : history.pending.find(row => row.id === id);
     if (!currentWallet(context) || !token) return;
     if (record?.id !== id || !['received','recorded','rejected','unconfirmed'].includes(record.state)) throw new Error('Could not verify the saved payment result.');
     unresolved ||= record.state === 'unconfirmed';
+    if (record.state === 'unconfirmed' && record.missing_review_reference === true) missingReference ??= record;
     if (record.state !== 'unconfirmed' && (!recovered || recovered.state === 'rejected')) recovered = record;
   }
   if (recovered && !(unresolved && recovered.state === 'rejected')) {
@@ -367,6 +417,7 @@ async function syncSubmissions(check = false) {
     if (!currentWallet(context) || !token) return;
   }
   submissionWarning(unresolved);
+  showReferenceRecovery(missingReference);
   if (!unresolved) sessionWrite(submissionKey(), null);
   if (check) status(unresolved ? 'Still awaiting a confirmed result. Check again later; no payment was resent.' : 'Saved results checked. No payment was resent.');
 }
@@ -640,7 +691,7 @@ function passwordToggle(buttonId, inputId) {
 passwordToggle('show-token', 'token'); passwordToggle('show-rpc-password', 'setup-password');
 $('remember-session').onchange = () => { if (!$('remember-session').checked) sessionWrite('paperclip.session', null); };
 const sessionLock = $('lock').onclick;
-$('lock').onclick = () => { sessionWrite('paperclip.session', null); sessionLock(); $('token').type = 'password'; $('show-token').textContent = 'Show'; $('show-token').setAttribute('aria-pressed', 'false'); };
+$('lock').onclick = () => { sessionWrite('paperclip.session', null); sessionLock(); showReferenceRecovery(null); $('submission-warning').hidden=true; $('token').type = 'password'; $('show-token').textContent = 'Show'; $('show-token').setAttribute('aria-pressed', 'false'); };
 const sessionSetupLock = $('setup-lock').onclick;
 $('setup-lock').onclick = () => { sessionWrite('paperclip.session', null); sessionSetupLock(); };
 $('submission-reviewed').onclick = event => run(event.target, async () => {

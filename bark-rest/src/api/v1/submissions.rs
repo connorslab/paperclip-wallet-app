@@ -20,6 +20,11 @@ const MAX_RECORD_BYTES: u64 = 2 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request { id: String, operation: String, body: Value }
+impl Request {
+	fn digest(&self) -> anyhow::Result<String> {
+		Ok(sha256::Hash::hash(&serde_json::to_vec(&json!([self.operation, self.body]))?).to_string())
+	}
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Check { id: String }
@@ -39,6 +44,7 @@ struct Record {
 	#[serde(default)] action_id: Option<String>,
 	#[serde(default)] txid: Option<String>,
 	#[serde(default)] payment_hash: Option<String>,
+	#[serde(default)] checked_review_references: bool,
 }
 
 #[derive(Deserialize)]
@@ -159,6 +165,7 @@ impl Receipt {
 
 pub fn router() -> Router<Arc<ServerState>> {
 	Router::new().route("/", get(list).post(submit)).route("/check", post(check)).route("/ack", post(acknowledge))
+		.route("/reference", post(recover_reference))
 		.layer(DefaultBodyLimit::max(128 * 1024))
 }
 fn response(result: anyhow::Result<Value>) -> (StatusCode, HeaderMap, Json<Value>) {
@@ -226,9 +233,17 @@ fn needs_review(record: &Record) -> bool {
 	record.state == "unconfirmed" || (!record.acknowledged && matches!(record.state.as_str(), "received" | "recorded"))
 }
 
+fn missing_review_reference(record: &Record) -> bool {
+	record.state == "unconfirmed" && !record.checked_review_references && !can_reject_unstarted(record)
+		&& record.payment_hash.is_none() && record.txid.is_none() && record.action_id.is_none()
+		&& record.movement_id.is_none() && record.exit_ids.is_none() && record.digest.parse::<sha256::Hash>().is_ok()
+		&& matches!(record.operation.as_str(), "lightning/pay" | "onchain/send/commit" | "onchain/replacement/commit" | "boards/commit")
+}
+
 fn public(record: &Record) -> Value {
 	json!({"id":record.id,"operation":record.operation,"created":record.created,"state":record.state,
-		"result":record.result,"txid":record.txid,"payment_hash":record.payment_hash,"action_id":record.action_id,"acknowledged":record.acknowledged})
+		"result":record.result,"txid":record.txid,"payment_hash":record.payment_hash,"action_id":record.action_id,"acknowledged":record.acknowledged,
+		"missing_review_reference":missing_review_reference(record)})
 }
 async fn list(State(state): State<Arc<ServerState>>) -> (StatusCode, HeaderMap, Json<Value>) {
 	response(async {
@@ -246,7 +261,7 @@ async fn once<F, Fut>(root: &Path, request: &Request, references: (Option<String
 where F: FnOnce(Receipt) -> Fut, Fut: Future<Output = anyhow::Result<Value>> {
 	let _lock = bark::lock_manager::platform_default(Some(root), None)?;
 	let file = path(root, &request.id)?;
-	let digest = sha256::Hash::hash(&serde_json::to_vec(&json!([request.operation,request.body]))?).to_string();
+	let digest = request.digest()?;
 	if file.exists() {
 		let record = load(&file)?;
 		ensure!(record.digest == digest && record.operation == request.operation, "Submission ID belongs to another request");
@@ -257,7 +272,7 @@ where F: FnOnce(Receipt) -> Fut, Fut: Future<Output = anyhow::Result<Value>> {
 	ensure!(previous.len() < 10000, "Submission history needs archival before continuing");
 	ensure!(!previous.iter().any(needs_review), "A previous submission needs checking before another wallet action");
 	let mut record = Record { id: request.id.clone(), operation: request.operation.clone(), digest,
-		created: chrono::Utc::now().timestamp_millis(), state: "unconfirmed".into(), result: None, initiated: false, acknowledged: false, movement_id: None, exit_ids: None, action_id: None, txid: references.0, payment_hash: references.1 };
+		created: chrono::Utc::now().timestamp_millis(), state: "unconfirmed".into(), result: None, initiated: false, acknowledged: false, movement_id: None, exit_ids: None, action_id: None, txid: references.0, payment_hash: references.1, checked_review_references:true };
 	save(root, &record)?;
 	let receipt = Receipt { root: root.to_owned(), id: request.id.clone() };
 	let result = tokio::time::timeout(Duration::from_secs(180), operation(receipt)).await;
@@ -300,6 +315,42 @@ async fn acknowledge(State(state): State<Arc<ServerState>>, Json(request): Json<
 	}.await)
 }
 
+async fn recover_reference(State(state): State<Arc<ServerState>>, Json(request): Json<Request>) -> (StatusCode, HeaderMap, Json<Value>) {
+	response(async {
+		let _session = state.submissions.try_lock().map_err(|_| anyhow::anyhow!("A wallet action is still running. Check saved status shortly"))?;
+		let _lifecycle = state.wallet_lifecycle.lock().await;
+		let root = root(&state).await?;
+		let _file_lock = bark::lock_manager::platform_default(Some(&root), None)?;
+		restore_review_reference(&root, &request)
+	}.await)
+}
+
+/// A review digest proves the original request, not its outcome. Attach only an
+/// immutable reference from that request for the ordinary read-only status check.
+fn restore_review_reference(root: &Path, request: &Request) -> anyhow::Result<Value> {
+	let file = path(root, &request.id)?;
+	ensure!(file.exists(), "No matching submission in this wallet");
+	let mut record = load(&file)?;
+	ensure!(record.operation == request.operation && record.digest == request.digest()?,
+		"The original review details do not match this saved submission");
+	let action = Action::parse(request)?;
+	let (txid, hash) = match &action {
+		Action::Lightning(body) => {
+			let invoice = body.destination.parse::<ark::lightning::Invoice>().context("Only the original signed invoice identifies a payment")?;
+			invoice.check_signature().context("Invalid invoice signature")?;
+			(None, Some(invoice.payment_hash().to_string()))
+		}
+		Action::Onchain(_) | Action::Replacement(_) | Action::Board(_) => action.references(),
+		_ => anyhow::bail!("This submission has no recoverable review reference"),
+	};
+	if record.txid == txid && record.payment_hash == hash { return Ok(public(&record)); }
+	ensure!(missing_review_reference(&record), "This saved submission cannot accept another reference");
+	record.txid = txid;
+	record.payment_hash = hash;
+	save(root, &record)?;
+	Ok(public(&record))
+}
+
 // Caller must hold both the submission mutex and directory process lock.
 fn load_or_close_unused(root: &Path, id: &str) -> anyhow::Result<Record> {
 	let file = path(root, id)?;
@@ -308,7 +359,7 @@ fn load_or_close_unused(root: &Path, id: &str) -> anyhow::Result<Record> {
 	ensure!(records(root)?.len() < 10000, "Submission history needs archival before continuing");
 	let tombstone = Record { id: id.to_owned(), operation: String::new(), digest: String::new(),
 		created: chrono::Utc::now().timestamp_millis(), state: "rejected".into(), result: None,
-		initiated:false, acknowledged:false, movement_id:None, exit_ids:None, action_id:None, txid:None, payment_hash:None };
+		initiated:false, acknowledged:false, movement_id:None, exit_ids:None, action_id:None, txid:None, payment_hash:None, checked_review_references:true };
 	save(root, &tombstone)?;
 	Ok(tombstone)
 }
@@ -380,6 +431,109 @@ mod tests {
 
 	fn request(n: u8) -> Request {
 		Request { id: format!("{n:064x}"), operation: "wallet/send".into(), body: json!({"destination":"public-fixture","amount_sat":1000}) }
+	}
+
+	// Reopen a receipt from before the review-reference flag, with the original
+	// digest but without the immutable reference. No wallet or network is used.
+	fn old_receipt(root: &Path, request: &Request, initiated: bool) -> Record {
+		let old = json!({"id":request.id,"operation":request.operation,"digest":request.digest().unwrap(),
+			"created":12345,"state":"unconfirmed","result":null,"initiated":initiated});
+		std::fs::write(path(root, &request.id).unwrap(), serde_json::to_vec(&old).unwrap()).unwrap();
+		load(&path(root, &request.id).unwrap()).unwrap()
+	}
+
+	#[tokio::test]
+	async fn original_invoice_review_restores_only_its_hash_without_replay() {
+		use bark::lightning_invoice::{Currency, InvoiceBuilder, PaymentSecret};
+		use bitcoin::secp256k1::{Secp256k1, SecretKey};
+		let invoice = |memo: &str| InvoiceBuilder::new(Currency::Regtest).description(memo.to_owned())
+			.payment_hash(sha256::Hash::hash(b"synthetic")).payment_secret(PaymentSecret([3;32]))
+			.duration_since_epoch(Duration::from_secs(10000)).min_final_cltv_expiry_delta(80)
+			.amount_milli_satoshis(1000000).build_signed(|msg| Secp256k1::new().sign_ecdsa_recoverable(msg,
+				&SecretKey::from_slice(&[4;32]).unwrap())).unwrap().to_string();
+		let dir = tempfile::tempdir().unwrap();
+		let body = json!({"destination":invoice("original"),"amount_sat":1000,"max_total_sat":1200,"comment":null});
+		let mut request = Request { id:"01".repeat(32), operation:"lightning/pay".into(), body:body.clone() };
+		let saved = old_receipt(dir.path(), &request, false);
+		assert!(missing_review_reference(&saved));
+		let original_file = path(dir.path(), &request.id).unwrap();
+		let original_bytes = std::fs::read(&original_file).unwrap();
+		for (field,replacement) in [("amount_sat",json!(999)),("max_total_sat",json!(1300)),
+			("destination",json!(invoice("different signed invoice with same payment hash"))),("comment",json!("changed"))] {
+			request.body[field] = replacement;
+			assert!(restore_review_reference(dir.path(), &request).is_err());
+			request.body = body.clone();
+		}
+		request.body.as_object_mut().unwrap().remove("comment");
+		assert!(restore_review_reference(dir.path(), &request).is_err(), "missing and null are different review bytes");
+		request.body = body.clone();
+		request.operation = "wallet/send".into();
+		assert!(restore_review_reference(dir.path(), &request).is_err());
+		request.operation = "lightning/pay".into();
+		request.id = "02".repeat(32);
+		assert!(restore_review_reference(dir.path(), &request).is_err());
+		request.id = saved.id;
+		let other_wallet = tempfile::tempdir().unwrap();
+		assert!(restore_review_reference(other_wallet.path(), &request).is_err());
+		assert!(records(other_wallet.path()).unwrap().is_empty());
+		assert_eq!(std::fs::read(&original_file).unwrap(), original_bytes);
+		let restored = restore_review_reference(dir.path(), &request).unwrap();
+		assert_eq!(restored["payment_hash"], sha256::Hash::hash(b"synthetic").to_string());
+		assert_eq!(restored["state"], "unconfirmed");
+		assert!(restored["result"].is_null());
+		assert_eq!(restored["missing_review_reference"], false);
+		assert_eq!(restore_review_reference(dir.path(), &request).unwrap(),restored);
+		let bytes = std::fs::read_to_string(&original_file).unwrap();
+		assert!(!bytes.contains(body["destination"].as_str().unwrap()));
+		assert!(!bytes.contains("max_total_sat"));
+		assert!(!load(&original_file).unwrap().initiated);
+		assert!(once(dir.path(),&request,(None,None), |_| async {panic!("original send replayed")}).await.is_err());
+		request.id = "02".repeat(32);
+		assert!(once(dir.path(),&request,(None,None), |_| async {panic!("unresolved record bypassed")}).await.is_err());
+	}
+
+	#[test]
+	fn original_onchain_reviews_restore_only_the_reviewed_transaction() {
+		for (operation,key,sats) in [("onchain/send/commit","request_id","total_sat"),
+			("onchain/replacement/commit","replacement_txid","new_fee_sat"),("boards/commit","request_id","total_sat")] {
+			let dir = tempfile::tempdir().unwrap();
+			let txid = "ab".repeat(32);
+			let mut req = Request {id:"01".repeat(32),operation:operation.into(),body:json!({key:txid,sats:4000})};
+			if operation == "boards/commit" { req.body["amount_sat"] = json!(3000); }
+			let old = old_receipt(dir.path(), &req, true);
+			assert!(missing_review_reference(&old));
+			req.body[key] = json!("cd".repeat(32));
+			assert!(restore_review_reference(dir.path(), &req).is_err());
+			req.body[key] = json!(txid);
+			req.body[sats] = json!(4001);
+			assert!(restore_review_reference(dir.path(), &req).is_err());
+			req.body[sats] = json!(4000);
+			// Never replace a reference already saved by an engine callback.
+			let mut conflict = old.clone(); conflict.txid = Some("ef".repeat(32));
+			save(dir.path(), &conflict).unwrap();
+			assert!(restore_review_reference(dir.path(), &req).is_err());
+			save(dir.path(),&old).unwrap();
+			let recovered = restore_review_reference(dir.path(), &req).unwrap();
+			assert_eq!(recovered["txid"],txid);
+			assert_eq!(recovered["state"],"unconfirmed");
+			assert!(recovered["result"].is_null());
+		}
+	}
+
+	#[test]
+	fn unresolved_aliases_and_modern_or_terminal_receipts_cannot_accept_a_reference() {
+		let dir = tempfile::tempdir().unwrap();
+		let req = Request {id:"01".repeat(32),operation:"lightning/pay".into(),
+			body:json!({"destination":"fixture@example.invalid","amount_sat":123,"max_total_sat":345,"comment":null})};
+		let mut receipt = old_receipt(dir.path(),&req,false);
+		assert!(restore_review_reference(dir.path(),&req).is_err());
+		receipt.checked_review_references = true;
+		assert!(!missing_review_reference(&receipt));
+		receipt.checked_review_references = false; receipt.state = "received".into();
+		assert!(!missing_review_reference(&receipt));
+		let old = old_receipt(dir.path(),&request(2),true);
+		assert!(!missing_review_reference(&old));
+		assert!(restore_review_reference(dir.path(),&request(2)).is_err());
 	}
 
 	#[test]
@@ -573,6 +727,7 @@ mod tests {
 		for (url,method,body) in [("/submissions","GET",String::new()),
 			("/submissions","POST",json!({"id":"01".repeat(32),"operation":"wallet/send","body":{"destination":"fixture","amount_sat":1000}}).to_string()),
 			("/submissions/check","POST",json!({"id":"01".repeat(32)}).to_string()),
+			("/submissions/reference","POST",json!({"id":"01".repeat(32),"operation":"lightning/pay","body":{}}).to_string()),
 			("/submissions/ack","POST",json!({"id":"01".repeat(32)}).to_string())] {
 			let request = HttpRequest::builder().method(method).uri(url).header("content-type","application/json").body(Body::from(body.clone())).unwrap();
 			assert_eq!(router.clone().oneshot(request).await.unwrap().status(),StatusCode::UNAUTHORIZED);

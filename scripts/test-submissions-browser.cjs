@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 (async()=>{
  const browser=await chromium.launch({headless:true,...(process.env.BROWSER_CHANNEL?{channel:process.env.BROWSER_CHANNEL}:{})});
  try {
-  const context=await browser.newContext(), records=new Map(), sends=[], errors=[];
+  const context=await browser.newContext(), records=new Map(), sends=[], errors=[], proofs=[];
   let outcome='unknown', acknowledgementGate=null;
   await context.route('http://localhost/**',async route=>{
    const url=new URL(route.request().url()), name=url.pathname.replace('/api/v1/','');
@@ -20,6 +20,12 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     if(name==='submissions')return route.fulfill({json:{version:1,pending:[...records.values()].filter(r=>r.state==='unconfirmed'||(!r.acknowledged&&r.state==='received')),recent:[...records.values()]}});
     if(name==='submissions/ack'){if(acknowledgementGate)await acknowledgementGate;records.get(body.id).acknowledged=true;return route.fulfill({json:{id:body.id,acknowledged:true}});}
     if(name==='submissions/check')return route.fulfill({json:records.get(body.id)||{id:body.id,state:'rejected',result:null}});
+    if(name==='submissions/reference'){
+     proofs.push(body);const record=records.get(body.id);
+     if(record.operation!==body.operation||body.body.max_total_sat!==1200)return route.fulfill({status:409,json:{message:'The original review details do not match this saved submission'}});
+     assert.deepEqual(body.body,{destination:'synthetic-original-invoice',amount_sat:1000,max_total_sat:1200,comment:null});
+     record.missing_review_reference=false;record.payment_hash='ab'.repeat(32);return route.fulfill({json:record});
+    }
     assert.notEqual(name,'wallet/send','No legacy payment bypass');
     return route.fulfill({json:name==='wallet'?{fingerprint:'fixture'}:name==='wallet/identity'?{network:'regtest',exit_profile:2,submission_journal:1}:name==='wallet/balance'?{spendable_sat:100000}:name==='onchain/balance'?{confirmed_sat:100000}:name==='fees/ark/send'?{recipient_amount_sat:body.amount_sat,recovery_reserve_sat:1000,service_fee_sat:0,total_debit_sat:body.amount_sat+1000,remaining_spendable_sat:98000,input_count:1}:[]});
    }
@@ -67,6 +73,28 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert(records.get(sends[3].id).acknowledged,'A delivered server result must be recovered even without the original tab');
   const refused=await third.evaluate(async()=>{submissionJournal=false;try{await mutate('wallet/send',{destination:'fixture',amount_sat:1});return false;}catch(error){return error.message.includes('Update the wallet server');}});
   assert(refused,'An older server must not allow a legacy payment bypass');assert.equal(sends.length,4);assert.deepEqual(errors,[]);
-  await context.close();console.log('Durable browser recovery: new tab, read-only check, pending outcome and rejected request passed.');
+  const id='12'.repeat(32);
+  records.set(id,{id,operation:'lightning/pay',state:'unconfirmed',missing_review_reference:true});
+  const recovery=await open(), details=recovery.locator('#submission-reference');
+  await details.locator('summary').click();
+  await recovery.getByLabel('Original signed invoice').fill('synthetic-original-invoice');
+  await recovery.getByLabel('Original recipient amount (sats)').fill('1000');
+  await recovery.getByLabel('Original total debit (sats)').fill('1201');
+  const match=recovery.getByRole('button',{name:'Match review and check status'});
+  await match.click();await recovery.getByText('The original review details do not match this saved submission',{exact:true}).waitFor();
+  assert.equal(proofs.length,1);assert.equal(sends.length,4);
+  await recovery.getByLabel('Original total debit (sats)').fill('1200');await match.click();
+  await details.waitFor({state:'hidden'});await recovery.getByText('Still awaiting a confirmed result. Check again later; no payment was resent.',{exact:true}).waitFor();
+  assert.equal(proofs.length,2);assert(proofs.every(p=>p.id===id&&p.operation==='lightning/pay'));
+  assert.equal(sends.length,4);assert.equal(records.get(id).state,'unconfirmed');
+  records.get(id).state='rejected';
+  records.set('34'.repeat(32),{id:'34'.repeat(32),operation:'onchain/send/commit',state:'unconfirmed',missing_review_reference:true});
+  await recovery.locator('#submission-reviewed').click();await details.locator('summary').click();
+  await recovery.getByLabel('Original transaction ID').fill('ab'.repeat(32));
+  assert.equal(await recovery.getByLabel('Original signed invoice').count(),0);
+  await recovery.locator('#lock').click();
+  assert(await details.isHidden());assert.equal(await recovery.getByLabel('Original transaction ID').count(),0);
+  assert.equal(sends.length,4);assert.deepEqual(errors,[]);
+  await context.close();console.log('Durable browser recovery passed, including matching legacy review details and clearing them on lock.');
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

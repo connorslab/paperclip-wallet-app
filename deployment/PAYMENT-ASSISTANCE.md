@@ -56,6 +56,16 @@ includes the `submissions` directory for each wallet. Restore private filesystem
 permissions along with the data. Wallet deletion refuses an unresolved receipt.
 Corrupt or unrecognized receipts fail closed.
 
+For an older unresolved receipt missing its reference, the browser offers
+**Recover from the original review** for a signed Lightning invoice, an
+on-chain send, a fee replacement, or a hot-wallet board. The authenticated
+`POST /api/v1/submissions/reference` compares the operation and complete
+original review against the receipt's SHA256 digest in the selected wallet.
+On a match it stores only the invoice's payment hash or the reviewed
+transaction ID. The read-only status check then looks up that reference.
+An offer, Lightning address, or LNURL alone cannot identify a unique payment.
+A receipt without sufficient evidence continues to block another submission.
+
 Ark, Lightning, offboarding, refresh, reviewed on-chain sends, replacements,
 boarding and exit claims record an exact engine reference before committing funds.
 Pre-submission rejection allows a newly reviewed request; an interrupted operation
