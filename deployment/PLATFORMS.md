@@ -188,8 +188,9 @@ on each architecture and retains its pin as `jam-image.txt`. Omitting the
 companion is an error; it must not produce a wallet with a dead Jars setup page.
 The Umbrel package version is 0.10.1 and the wallet daemon version is 0.10.0.
 Its default node dependency is `kilombino-bitcoin-knots`. Jars checks wallet
-RPC through its restricted filter before starting. The main wallet stays
-available while Jars waits. For an installation
+RPC through its restricted filter before starting. On a freshly installed
+node, Jars also waits until Knots has validated blocks past BLAKE2b activation.
+The main wallet stays available during this wait. For an installation
 where the virtual `bitcoin` dependency supplies an XBT node with the standard
 `APP_BITCOIN_NODE_IP` and `APP_BITCOIN_RPC_*` exports, package with
 `--umbrel-node-app bitcoin`.

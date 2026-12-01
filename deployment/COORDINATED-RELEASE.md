@@ -7,18 +7,41 @@ release window after every platform meets the acceptance criteria below. Store
 review and propagation can finish at different times; do not promise simultaneous
 availability to the minute.
 
-The release version and date are not assigned yet. The current version numbers
-(Apple build 70, Android preview code 4, server 0.10.0) identify existing candidates,
-not a completed unified release. Do not reuse an uploaded build number, rewrite an
-existing release tag, or replace a published binary in place.
+The coordinated release version and date are pending. The dated verification
+sections identify the builds tested on each platform. Do not reuse an uploaded
+build number, rewrite an existing release tag, or replace a published binary in
+place.
 
 ## Hosted package acceptance, December 1, 2026
 
-The installed StartOS 0.4.0.4 service completed its first encrypted backup of
-Paperclip 0.10.0:13. StartOS reported success for both system data and the
-selected service. The candidate's SDK backup and restore callbacks also passed
-a four-volume round trip with disposable data on Linux.
-[StartOS SDK restore test](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/46680265541)
+StartOS 0.4.0.4 completed an encrypted system and Paperclip backup before
+upgrading the installed x86-64 wallet from 0.10.0:13 to 0.10.0:17. The wallet
+UI, Jars HTTPS and restricted RPC all returned to Ready. Ten authenticated
+reads passed. The wallet fingerprint and first Ark address matched the values
+recorded before the upgrade. Both signed architectures also passed the archived
+:13-to-:17 upgrade and encrypted Jars recovery tests. The SDK backup and
+restore callbacks recovered all four service volumes in a disposable Linux test.
+[Signed package upgrade tests](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/46688690551)
+[SDK restore test](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/46680265541)
+
+A fresh x86-64 StartOS 0.4.0.4 guest installed the signed :17 package,
+backed it up to a separate disk, rejected an incorrect backup password, and
+restored the package offline after uninstall. A second run restored a wallet
+created by the signed Paperclip CLI and an encrypted Jars wallet together.
+All four volumes retained their expected contents, owners and modes. The
+primary wallet passed its SQLite integrity check and retained its fingerprint.
+Jars unlocked, recovered its bond and reconciled an uncertain withdrawal
+without a second broadcast.
+[Offline recovery](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/46693156487)
+[Combined wallet and Jars restore](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/46696393472)
+
+The upgraded StartOS pairing API advertised both authenticated TLS certificate
+fingerprints. iOS Simulator and Android API 35 reached the paired API with a
+synthetic invalid grant and correctly received HTTP 401. Both rejected an
+unrelated certificate. Android used the advertised LAN IP with its default
+resolver and required a test DNS mapping for the mDNS name. This host had no
+published Paperclip onion address. Physical QR pairing and payment settlement
+on the installed service remain unverified.
 
 The Umbrel 0.10.1 wrapper selects a wallet-capable XBT Knots provider, preserves
 the existing wallet directory on upgrade, and waits for descriptor wallet RPC
@@ -27,12 +50,64 @@ and wallet-enabled configurations through the restricted filter. The enabled
 configuration created and listed a watch-only descriptor wallet. On macOS, a
 stopped four-volume Kopia restore preserved the main wallet fingerprint, Jars
 bond and pending withdrawal. The restored journal prevented a second broadcast.
+Both native image jobs passed the wallet-only layout upgrade, bundled Jars
+discovery and stopped-volume recovery, then exported the tested images with
+their original configuration hashes. [AMD64 and ARM64 image tests](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46689289070)
 
-An isolated run of Umbrel 2.0.1's gateway against the Paperclip daemon exercised
-owner login, a scoped phone request for all five jars and rejection after
-revocation. It used a fixture Jam session and a disposable Umbrel account stub.
-Installed host upgrade, restore, pairing and settlement still require their own
-acceptance evidence.
+A disposable stock Umbrel OS 2.0.1 host installed the published 0.10.0
+app, created a wallet, made an encrypted native backup and recovered the same
+wallet after restore and reboot. Its app manager then upgraded the existing
+app to 0.10.1 from a private store using the exact tested AMD64 images. The
+wallet fingerprint and owner credential survived. On the new gateway, an
+unauthenticated phone API request reached Paperclip and returned its JSON 401.
+The owner interface continued to require Umbrel login. The fresh Kilombino
+Knots mainnet dependency was still validating pre-activation blocks.
+
+With the installed app pointing to an activated XBT regtest node, the owner
+created and reopened an unfunded Jars wallet. A scoped phone grant reached the
+wallet through the native Umbrel gateway and received HTTP 401 after revocation.
+Umbrel backed up all four candidate volumes to an external encrypted disk.
+After a full restore and reboot on the same guest, the original owner
+credential worked, the primary wallet fingerprint matched, and the original
+Jars password reopened the wallet with identical recovery words. The payment
+journal, RPC credential, TLS certificates and private file permissions also
+survived. The first backup mount timed out before data replacement. The same
+snapshot restored successfully after pausing mainnet header sync in the guest.
+The physical `umbrel.local` installation still needs testing once it is
+reachable from the release Mac.
+
+Two disposable hosted wallets also completed a payment on activated XBT Knots
+regtest through the ordinary wallet HTTP API. Preparing the review left the
+mempool empty. One commit delivered 25,000 regtest sats and the sender's debit
+matched the reviewed total. Both wallets were then recovered to new paths from
+an encrypted backup taken before the payment. After syncing the two missed
+blocks, their balances and confirmed transaction matched the originals.
+
+The bundled macOS Jars companion and hosted wallet API created a Jars wallet
+against the same type of restricted node connection. A selected jar UTXO
+funded one bond. The wallet refused an early withdrawal. After chain median
+time passed the unlock date on regtest, Knots confirmed the reviewed
+whole-bond withdrawal with the expected recipient and mining fee. A
+management-only phone grant could read the five jars and could not prepare a
+payment. A separate spending grant reopened the same review and submitted it
+once. Knots confirmed 21,000 regtest sats to the reviewed recipient and a
+282-sat fee. Both grants returned HTTP 401 after revocation.
+[Signed StartOS bond funding and withdrawal](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/46695660167)
+
+Three independent hosted Jars wallets completed a CoinJoin on activated
+regtest. Two makers each funded a fidelity bond and advertised through a
+private JoinBlaket directory. The taker's saved review included both makers
+and left the mempool empty. A single commit produced the reviewed transaction.
+Knots confirmed at least three equal outputs, including 800,000 regtest sats
+to the intended recipient.
+
+iOS Simulator and Android emulator each parsed a disposable pairing code and
+read all five jars through Umbrel 2.0.1's gateway over an isolated v3 onion
+network. Both received the revoked-pairing error after the owner revoked the
+grant. The test used the shipping client transports with explicitly configured
+SOCKS, a synthetic Jam session and a disposable Umbrel account stub.
+Both native clients also paired over pinned HTTPS with a real, unfunded
+bundled Jars wallet, read its five empty jars, and rejected the revoked grant.
 
 ## Portable payment recovery, December 1, 2026
 
@@ -58,8 +133,8 @@ same offer, amount or recipient cannot establish the outcome of that payment.
 
 The hosted wallet now preserves its payment journals using the platform's
 private atomic writer. The native Windows job passed the restart and restored
-uncertain-payment checks. Installed StartOS and Umbrel whole-volume restore,
-rescan and final-device settlement are still release gates.
+uncertain-payment checks. The hosted package acceptance section records the
+platform restore and chain rescan trials. Final-device settlement remains open.
 [Windows recovery verification](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46674887771)
 
 ## First-release verification, November 29, 2026
