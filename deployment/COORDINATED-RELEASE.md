@@ -7,10 +7,28 @@ release window after every platform meets the acceptance criteria below. Store
 review and propagation can finish at different times; do not promise simultaneous
 availability to the minute.
 
-The coordinated release version and date are pending. The dated verification
+The production release version and date are pending. The dated verification
 sections identify the builds tested on each platform. Do not reuse an uploaded
 build number, rewrite an existing release tag, or replace a published binary in
 place.
+
+## Public beta distribution, December 1, 2026
+
+| Platform | Verified public distribution |
+| --- | --- |
+| iOS | Apple approved 0.2.0 (82) for external testing. App Store Connect showed `IN_BETA_TESTING` for that build in the public Paperclip Beta group. [TestFlight](https://testflight.apple.com/join/GJNNFBEj) |
+| Android | The production-signed 0.2.0 (6) APK supports ARM64 and x86-64. An Android 15 emulator upgraded from build 5 and cold-launched build 6. [GitHub release](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.2) |
+| Linux | The 0.2.0 amd64 Debian package passed native install, upgrade, removal and browser handoff tests. [Build and validation](https://github.com/connorslab/paperclip-wallet-app/actions/runs/46724929048) |
+| Windows | The 0.2.0 x64 EXE passed native install, reinstall and removal with user data preserved. The owner approved a self-signed publisher certificate for this beta. Its Authenticode signature and trusted RFC 3161 timestamp verified. Windows reports an untrusted publisher root by default. [GitHub release and trust notice](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.2) |
+| Umbrel | The public community store offers 0.10.2. Both wallet and Jars image indexes and their AMD64 and ARM64 contents were verified through anonymous pulls. [Signed release](https://github.com/connorslab/paperclip-umbrel-app-store/releases/tag/v0.10.0-beta.2) |
+| StartOS | The registry offers 0.10.0:18 on x86-64 and ARM64. Both signed packages passed the archived upgrade and encrypted recovery tests from :17. [Registry](https://start9.paperclip-xbt.xyz) · [Signed downloads](https://github.com/connorslab/paperclip-wallet-startos/releases/tag/v0.10.0-beta.2) |
+| macOS | The Apple Silicon package passed native wallet and Jars tests on macOS 15 and 26. Developer ID signing, notarization and publication of the final disk image are pending. |
+
+The owner reported successful pairing on their iPhone before the beta rollout.
+The GitHub release manifests were signed with the existing Paperclip release
+key. Anonymous downloads from each published release matched the signed
+SHA-256 values. The public wallet-page update is staged until the macOS
+download is available.
 
 ## Hosted package acceptance, December 1, 2026
 
