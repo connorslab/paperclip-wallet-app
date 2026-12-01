@@ -12,6 +12,10 @@ sections identify the builds tested on each platform. Do not reuse an uploaded
 build number, rewrite an existing release tag, or replace a published binary in
 place.
 
+## Android beta updates through F-Droid, December 1, 2026
+
+The [wallet downloads page](https://ark.paperclip-xbt.xyz/wallet/) offers Paperclip's signed F-Droid repository as the primary Android channel and the GitHub APK as a direct download. Both serve the same 0.2.0 build 7. F-Droid 2.0.3 on Android 16 updated a GitHub installation of build 6 in place. After unlocking build 7, the same watch-only test wallet was still selected. The installed APK matched the signed GitHub release checksum. [Stage and verify the next F-Droid update](fdroid/README.md).
+
 ## Mobile fidelity bond hotfix, December 1, 2026
 
 [iOS 0.2.0 (83) on TestFlight](https://testflight.apple.com/join/GJNNFBEj) and the [signed Android 0.2.0 (7) APK](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.3) recognize confirmed ordinary outputs at pairing and refresh. Users can choose eligible outputs from a funded jar, including one below the maker minimum, and review the fixed bond amount, fee and unlock date before submitting. Existing pairings work with the December 1 server releases.
