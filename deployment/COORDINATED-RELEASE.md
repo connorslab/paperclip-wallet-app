@@ -22,6 +22,10 @@ All 143 Swift tests and four iOS UI tests passed. Android passed 17 Jars device 
 
 F-Droid 2.0.3 updated an existing build 7 installation to build 8 through Paperclip's public repository. The watch-only wallet survived the update and the installed APK matched the GitHub checksum. All 16 public files verified. Applying the signed incremental update to the original build 7 catalog produced the signed build 8 catalog exactly. The wallet downloads page lists the new builds and offers the same verified APK through both Android download paths. [Wallet downloads](https://ark.paperclip-xbt.xyz/wallet/)
 
+Two disposable makers advertised to an isolated regtest directory. Both mobile clients identified the correct public offer from its authenticated nickname and showed the offer as absent in a fresh snapshot containing only the other maker. iOS also dropped the listed status when the snapshot expired. The build 84 Swift client queried a live regtest wallet through both direct pinned HTTPS and a new phone pairing and read the same three capacity results through each.
+
+The signed StartOS 0.10.0:19 candidate includes the new capacity endpoint and maker nickname support. The archived :17-to-:19 upgrade passed on native x86-64 and ARM64. Both preserved the owner credential, encrypted Jars wallet and pending bond-withdrawal record on the same disposable volume. Each architecture passed 36 runtime checks against the packaged companion. The public registry remains on :18. [Signed package tests](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/46775466259)
+
 ## Android beta updates through F-Droid, December 1, 2026
 
 The wallet downloads page offers Paperclip's signed F-Droid repository as the primary Android channel and the GitHub APK as a direct download. At launch, both served the same 0.2.0 build 7. F-Droid 2.0.3 on Android 16 updated a GitHub installation of build 6 in place. After unlocking build 7, the same watch-only test wallet was still selected. The installed APK matched the signed GitHub release checksum. [Wallet downloads](https://ark.paperclip-xbt.xyz/wallet/) · [Stage and verify the next F-Droid update](fdroid/README.md)
