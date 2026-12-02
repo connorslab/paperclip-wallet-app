@@ -2,7 +2,7 @@ import XCTest
 @testable import PaperclipMobile
 
 private final class NodeTransportStub: URLProtocol {
-    enum Reply { case failed(URLError.Code), response(Int, String) }
+    enum Reply { case failed(URLError.Code), response(Int, String, contentType: String = "application/json") }
     private static let lock = NSLock()
     private static var replies: [Reply] = []
     private static var count = 0
@@ -17,8 +17,8 @@ private final class NodeTransportStub: URLProtocol {
         Self.lock.unlock()
         switch reply {
         case .failed(let code): client?.urlProtocol(self, didFailWithError: URLError(code))
-        case .response(let status, let body):
-            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        case .response(let status, let body, let contentType):
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": contentType])!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(body.utf8))
             client?.urlProtocolDidFinishLoading(self)
         }
@@ -65,6 +65,41 @@ final class LightningTransportTests: XCTestCase {
             do { _ = try await node().info(); XCTFail("Must not retry trust or cancellation") } catch {}
             XCTAssertEqual(NodeTransportStub.requests, 1)
         }
+    }
+    func testLNDVerificationDistinguishesWrongRESTEndpointAndAuthorization() async throws {
+        for wrongEndpoint in [NodeTransportStub.Reply.response(415, ""), .response(200, "", contentType: "application/grpc+proto"),
+                              .response(200, "<html></html>", contentType: "text/html")] {
+            NodeTransportStub.reset([wrongEndpoint])
+            do { _ = try await node(.lnd).info(); XCTFail("Expected REST endpoint guidance") }
+            catch { XCTAssertTrue(error.localizedDescription.contains("LND REST")) }
+            XCTAssertEqual(NodeTransportStub.requests, 1)
+        }
+        for status in [401, 403] {
+            NodeTransportStub.reset([.response(status, "", contentType: "text/html")])
+            do { _ = try await node(.lnd).info(); XCTFail("Expected an authorization failure") }
+            catch { XCTAssertTrue(error.localizedDescription.contains("HTTP \(status)")) }
+            XCTAssertEqual(NodeTransportStub.requests, 1)
+        }
+    }
+    func testLNDReadRecognizesBoundedMacaroonErrorsWithoutEchoingServerMessages() async throws {
+        let cases = [(2, "expected 1 macaroon, got 0", "did not receive the macaroon"),
+                     (2, "cannot determine data format of binary-encoded macaroon", "complete hex macaroon"),
+                     (7, "private server detail", "lacks permission"), (16, "private server detail", "rejected the macaroon"),
+                     (2, "private server detail", "HTTP 500"), (7, String(repeating: "x", count: 4097), "HTTP 500")]
+        for (code, message, expected) in cases {
+            let body = try JSONSerialization.data(withJSONObject: ["code": code, "message": message])
+            NodeTransportStub.reset([.response(500, String(decoding: body, as: UTF8.self))])
+            do { _ = try await node(.lnd).info(); XCTFail("Expected a failed connection") }
+            catch {
+                XCTAssertTrue(error.localizedDescription.contains(expected))
+                XCTAssertFalse(error.localizedDescription.contains("private server detail"))
+            }
+            XCTAssertEqual(NodeTransportStub.requests, 1)
+        }
+        NodeTransportStub.reset([.response(500, #"{"code":7,"message":"private server detail"}"#)])
+        do { _ = try await node(.lnd).invoice(amount: 100); XCTFail("Expected a failed invoice request") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("HTTP 500")) }
+        XCTAssertEqual(NodeTransportStub.requests, 1)
     }
     func testCancellationDuringBackoffStopsRetry() async throws {
         NodeTransportStub.reset([.failed(.networkConnectionLost), .response(200, "{}")])

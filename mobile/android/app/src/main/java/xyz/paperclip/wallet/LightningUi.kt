@@ -73,9 +73,7 @@ internal fun NodeLightning(model: LightningModel, initialPage: String = "balance
 		WalletSurface {
 			Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 				Text(s.connectionStatus, style = MaterialTheme.typography.titleMedium)
-				Text((if (s.connection.implementation == "cln") "Core Lightning" else "LND") +
-					if (s.connection.proxy.isEmpty()) " · Direct HTTPS" else " · Through Tor",
-					style = MaterialTheme.typography.bodySmall)
+				s.verificationRoute?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 				s.checkedAt?.let { Text("Last verified " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(it)), style = MaterialTheme.typography.bodySmall) }
 				if (s.connecting) TextButton(onClick = model::cancelConnection) { Text("Cancel connection") }
 				if (s.balanceStale) Text("Last known balance · refresh to check your node", style = MaterialTheme.typography.bodySmall)
@@ -116,7 +114,10 @@ internal fun NodeLightning(model: LightningModel, initialPage: String = "balance
 						endpoint,
 						{ endpoint = it },
 						label = { Text("REST address") },
-						placeholder = { Text(if (implementation == "cln") "https://your-node:3010" else "https://your-node:8180") },
+						placeholder = { Text(if (implementation == "cln") "https://your-node:3010" else "https://your-node:port") },
+						supportingText = if (implementation == "lnd") {
+							{ Text("Use the LND REST address and port from your node’s connection settings.") }
+						} else null,
 						modifier = Modifier.fillMaxWidth(),
 						shape = RoundedCornerShape(16.dp),
 						enabled = editable,
@@ -125,6 +126,9 @@ internal fun NodeLightning(model: LightningModel, initialPage: String = "balance
 						credential,
 						{ credential = it },
 						label = { Text(if (implementation == "lnd") "Macaroon (hex)" else "Rune") },
+						supportingText = if (implementation == "lnd") {
+							{ Text("Read-only access covers verification and channel balances. Use Lightning wallet access to send and receive.") }
+						} else null,
 						visualTransformation = PasswordVisualTransformation(),
 						modifier = Modifier.fillMaxWidth(),
 						shape = RoundedCornerShape(16.dp),
@@ -136,7 +140,7 @@ internal fun NodeLightning(model: LightningModel, initialPage: String = "balance
 						pin,
 						{ pin = it },
 						label = { Text("Certificate fingerprints · optional") },
-						supportingText = { Text("Separate trusted SHA256 fingerprints with commas.") },
+						supportingText = { Text("For a self-signed REST certificate, use its SHA-256 fingerprint from your trusted node settings. Separate multiple fingerprints with commas.") },
 						modifier = Modifier.fillMaxWidth(),
 						shape = RoundedCornerShape(16.dp),
 						enabled = editable,

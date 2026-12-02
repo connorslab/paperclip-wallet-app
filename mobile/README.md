@@ -194,6 +194,10 @@ make physical camera capture unavailable. Test the scanner directly on the iPhon
 - Ark default: `https://ark.paperclip-xbt.xyz`.
 - Core Lightning CLNRest with a rune, or LND REST with a hex macaroon.
 
+For **LND**, enter the HTTPS REST hostname and port advertised by the node. In the Lightning Fork dashboard, use **REST (Local Network)** when the phone can reach the LAN, or **REST (Tor)** with Tor enabled in Paperclip. On StartOS, use the address from **REST LND Connect**. Enter the macaroon in hex. The **Read only** preset covers connection verification (`GetInfo`) and channel balances (`ListChannels`). Choose **Lightning wallet** to send and receive Lightning payments. [Lightning Fork connection options](https://github.com/paulscode/umbrel-lightning-fork/blob/master/apps/frontend/src/views/Home/ConnectWalletModal.vue) · [Access presets](https://github.com/paulscode/umbrel-lightning-fork/blob/master/apps/frontend/src/views/Home/MacaroonsModal.vue)
+
+A TLS error occurs before LND can check the macaroon. Keep the displayed REST hostname and port. Substituting the LAN IP can select a different certificate on the same server. Paperclip can use the phone’s normal trust settings or an independently verified SHA-256 fingerprint of the certificate presented at that exact REST address. On StartOS the HTTPS proxy serves the REST certificate. Trusting the server’s own CA on iOS requires installing the profile and enabling full trust for that CA. Keep macaroons and connection QR codes private. [StartOS certificate setup](https://docs.start9.com/start-os/0.4.2.x/trust-ca.html)
+
 Electrum verifies the genesis network and an activated 164-byte XBT header before
 use. The vendored Electrum client decodes variable-length headers, including mixed
 pre-activation and post-activation batches. TLS uses public trust roots unless the

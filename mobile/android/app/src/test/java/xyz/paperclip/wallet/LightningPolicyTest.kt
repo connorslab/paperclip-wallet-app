@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LightningPolicyTest {
+	@Test fun fingerprintsAcceptOnlyCompleteDigestsInEitherNotation() {
+		val hex = "AB".repeat(32)
+		val colons = hex.chunked(2).joinToString(":")
+		assertEquals(setOf(hex.lowercase()), NodeHTTPTransport.certificatePins(" $colons , $hex "))
+		val c = NodeConnection(endpoint = "https://localhost", credential = "00", proxy = "")
+		for (bad in listOf(" ", colons.drop(1), "$colons:", "$colons,", colons.replaceFirst(":", ""), "ff ".repeat(32),
+			"sha256 Fingerprint=$colons", List(5) { hex }.joinToString())) {
+			assertThrows(IllegalArgumentException::class.java) { c.copy(pin = bad).validate() }
+		}
+	}
+
 	@Test
 	fun httpOnionRequiresTorAndCannotSilentlyIgnoreATlsPin() {
 		val onion =

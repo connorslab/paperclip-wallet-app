@@ -30,7 +30,28 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONException
 import org.json.JSONObject
+
+private const val LND_REST_RESPONSE_ERROR = "This endpoint did not return LND REST node information. Copy the LND REST address and port from your node settings."
+
+private fun lndSetupAuthError(response: Response): String? {
+	val bytes = try { response.peekBody(4097).bytes() } catch (_: IOException) { return null }
+	if (bytes.size > 4096) return null
+	val rpc = try { JSONObject(bytes.toString(Charsets.UTF_8)) } catch (_: JSONException) { return null }
+	return when (rpc.opt("code")) {
+		2 -> when (rpc.opt("message")) {
+			"expected 1 macaroon, got 0" ->
+				"LND did not receive the macaroon. Check the REST address and that any reverse proxy forwards the Grpc-Metadata-macaroon header."
+			"cannot determine data format of binary-encoded macaroon" ->
+				"LND could not read this macaroon. Copy the complete hexadecimal macaroon from this node’s connection settings."
+			else -> null
+		}
+		7 -> "This LND macaroon does not permit the requested operation. Check the read permissions for node information and channels."
+		16 -> "LND could not authenticate this macaroon. Copy a valid hexadecimal macaroon from this node’s connection settings."
+		else -> null
+	}
+}
 
 internal object NodeRequestPolicy {
 	fun isReadOnly(path: String): Boolean =
@@ -113,6 +134,13 @@ internal constructor(val connection: NodeConnection, private val client: OkHttpC
 				}
 				if (response.code == 403)
 					error("This credential does not permit the requested node operation (HTTP 403). Check its permissions in your node settings.")
+				val verifyingLnd = lnd && path == "v1/getinfo"
+				if (lnd && response.code == 500 && (verifyingLnd || path == "v1/channels"))
+					lndSetupAuthError(response)?.let { error(it) }
+				val mediaType = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
+				if (verifyingLnd && (response.code == 415 || (response.isSuccessful &&
+					(mediaType == "text/html" || mediaType.startsWith("application/grpc")))))
+					error(LND_REST_RESPONSE_ERROR)
 				if (path.startsWith("v2/offers") && response.code in listOf(404, 501))
 					error("This node does not expose XBT LND's BOLT12 offers API")
 				if (response.code == 404)
@@ -128,7 +156,11 @@ internal constructor(val connection: NodeConnection, private val client: OkHttpC
 						require(!source.request(limit + 1)) { "Node response too large" }
 						source.readUtf8()
 					}
-				val value = JSONObject(data)
+				val value = try { JSONObject(data) }
+				catch (e: JSONException) {
+					if (verifyingLnd) error(LND_REST_RESPONSE_ERROR)
+					throw e
+				}
 				require(!value.has("error")) {
 					"Node RPC failed. Check status before retrying a payment."
 				}

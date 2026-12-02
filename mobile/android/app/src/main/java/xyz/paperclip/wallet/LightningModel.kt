@@ -21,6 +21,7 @@ data class LightningState(
 	val connecting: Boolean = false,
 	val message: String = "",
 	val connectionStatus: String = "Not connected",
+	val verificationRoute: String? = null,
 	val checkedAt: Long? = null,
 	val balanceStale: Boolean = false,
 	val balance: NodeBalance? = null,
@@ -108,7 +109,7 @@ class LightningModel(app: Application) : AndroidViewModel(app) {
 			if (c.proxy.isNotEmpty()) "The node did not respond through Tor. Check its REST address, port, and availability over Tor. Your saved settings have been kept."
 			else "The node did not respond. Check its REST address and port, and that this device can reach your node’s network. Your saved settings have been kept."
 		is java.net.UnknownHostException -> "The node address could not be resolved. Check the hostname and network; .onion addresses require Tor."
-		else -> error.message ?: "Node request failed"
+		else -> NodeHTTPTransport.tlsFailure(error) ?: error.message ?: "Node request failed"
 	}
 
 	private suspend fun connectStored(c: NodeConnection, persist: Boolean = false) {
@@ -131,7 +132,8 @@ class LightningModel(app: Application) : AndroidViewModel(app) {
 	}
 
 	private suspend fun verifyConnection(c: NodeConnection, persist: Boolean) {
-		change { it.copy(connectionStatus = if (c.proxy.isEmpty()) "Contacting node…" else "Connecting through Tor…") }
+		change { it.copy(connectionStatus = if (c.proxy.isEmpty()) "Contacting node…" else "Connecting through Tor…",
+			verificationRoute = c.verificationRoute) }
 		val client = LightningNode.open(getApplication(), c)
 		change { it.copy(connectionStatus = "Verifying node access…") }
 		val info = client.info()
@@ -177,12 +179,13 @@ class LightningModel(app: Application) : AndroidViewModel(app) {
 			val balance = checkNotNull(node).balance()
 			change {
 				it.copy(balance = balance, balanceStale = false, connectionStatus = "Node connected",
-					checkedAt = System.currentTimeMillis())
+					verificationRoute = it.connection.verificationRoute, checkedAt = System.currentTimeMillis())
 			}
 		} catch (e: CancellationException) { throw e }
 		catch (e: Exception) {
 			val message = connectionFailure(e, mutable.value.connection)
-			change { it.copy(balanceStale = it.balance != null, connectionStatus = "Connection needs attention", message = message) }
+			change { it.copy(balanceStale = it.balance != null, connectionStatus = "Connection needs attention",
+				verificationRoute = it.connection.verificationRoute, message = message) }
 			throw IllegalStateException(message, e)
 		}
 	}

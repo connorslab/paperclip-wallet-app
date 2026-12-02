@@ -18,6 +18,35 @@ private final class ChallengeSender: NSObject, URLAuthenticationChallengeSender 
     func cancel(_ challenge: URLAuthenticationChallenge) {}
 }
 final class LightningTLSTests: XCTestCase {
+    func testVerificationGuidanceDistinguishesTLSHandshakeTrustAndDates() {
+        let connection = LightningConnection()
+        for (code, expected) in [(URLError.Code.secureConnectionFailed, "TLS negotiation"),
+                                 (.serverCertificateUntrusted, "could not verify"), (.serverCertificateHasUnknownRoot, "could not verify"),
+                                 (.serverCertificateHasBadDate, "validity period"), (.serverCertificateNotYetValid, "validity period"),
+                                 (.clientCertificateRequired, "client certificate"), (.clientCertificateRejected, "client certificate")] {
+            let message = connection.verificationFailure(URLError(code))
+            XCTAssertTrue(message.contains(expected))
+            XCTAssertFalse(message.contains("macaroon"))
+        }
+        XCTAssertEqual(connection.verificationFailure(LightningTLSFailure.pinMismatch), LightningTLSFailure.pinMismatch.localizedDescription)
+    }
+    func testAcceptsOpenSSLFingerprintOctetsAndRejectsMalformedPins() throws {
+        var connection = LightningConnection()
+        connection.implementation = .lnd
+        connection.endpoint = "https://node.example.invalid"
+        connection.credential = "abcd"
+        let octets = Array(repeating: "Ab", count: 32)
+        connection.certificateSHA256 = octets.joined(separator: ":") + ", " + octets.joined()
+        XCTAssertNoThrow(try connection.validate())
+        let hex = octets.joined()
+        let invalidPins: [String] = [octets.dropLast().joined(separator: ":"), ":" + hex, hex + ":",
+                                     "A:" + String(hex.dropFirst()), octets.joined(separator: "-"),
+                                     Array(repeating: "０a", count: 32).joined(separator: ":")]
+        for invalid in invalidPins {
+            connection.certificateSHA256 = invalid
+            XCTAssertThrowsError(try connection.validate())
+        }
+    }
     private func check(pin: String, trust: SecTrust?, expected: URLSession.AuthChallengeDisposition, failure: LightningTLSFailure?) {
         let delegate = NodeSessionDelegate(pin: pin, diagnostics: nil)
         let session = URLSession(configuration: .ephemeral)

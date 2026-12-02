@@ -10,6 +10,64 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LightningRequestsTest {
+	@Test fun setupRecognizesOnlyKnownGatewayErrorsInABoundedResponse() = runBlocking {
+		val server = MockWebServer()
+		server.start()
+		try {
+			val c = NodeConnection(endpoint = server.url("/").toString(), credential = "00", proxy = "")
+			val client = okhttp3.OkHttpClient()
+			val node = LightningNode(c, client)
+			for ((error, guidance) in listOf(
+				"""{"code":2,"message":"cannot determine data format of binary-encoded macaroon","details":[]}""" to "complete hexadecimal macaroon",
+				"""{"code":2,"message":"expected 1 macaroon, got 0","details":[]}""" to "did not receive the macaroon",
+				"""{"code":2,"message":"expected 1 macaroon, got 0 (sensitive detail)"}""" to "HTTP 500",
+				"""{"code":2,"message":"expected 1 macaroon, got 0","details":["${"x".repeat(4096)}"]}""" to "HTTP 500",
+				"""{"code":7,"message":"sensitive detail"}""" to "read permissions",
+				"""{"code":16,"message":"sensitive detail"}""" to "authenticate",
+				"""{"code":13,"message":"sensitive detail"}""" to "HTTP 500",
+			)) {
+				server.enqueue(MockResponse().setResponseCode(500).setBody(error))
+				try { node.info(); fail("Expected gateway failure") }
+				catch (e: RuntimeException) {
+					assertTrue(e.message.orEmpty().contains(guidance))
+					assertFalse(e.message.orEmpty().contains("sensitive detail"))
+				}
+			}
+			for ((impl, path, guidance) in listOf(Triple("lnd", "v1/channels", "read permissions"),
+				Triple("cln", "v1/getinfo", "HTTP 500"), Triple("lnd", "v1/invoices", "HTTP 500"))) {
+				server.enqueue(MockResponse().setResponseCode(500).setBody("""{"code":7,"message":"sensitive detail"}"""))
+				try {
+					LightningNode(c.copy(implementation = impl), client).request(path)
+					fail("Expected gateway failure")
+				} catch (e: RuntimeException) {
+					assertTrue(e.message.orEmpty().contains(guidance))
+					assertFalse(e.message.orEmpty().contains("sensitive detail"))
+				}
+			}
+		} finally { server.shutdown() }
+	}
+
+	@Test fun setupSeparatesWrongProtocolFromMacaroonPermissions() = runBlocking {
+		val server = MockWebServer()
+		server.start()
+		try {
+			val c = NodeConnection(endpoint = server.url("/").toString(), credential = "00", proxy = "")
+			val node = LightningNode(c, okhttp3.OkHttpClient())
+			for ((status, type, guidance) in listOf(
+				Triple(415, "text/plain", "LND REST"), Triple(200, "application/grpc+proto", "LND REST"),
+				Triple(200, "text/html; charset=UTF-8", "LND REST"), Triple(200, "text/plain", "LND REST"),
+				Triple(401, "text/html", "HTTP 401"), Triple(403, "text/html", "HTTP 403"))) {
+				server.enqueue(MockResponse().setResponseCode(status).setHeader("Content-Type", type).setBody("<html>fixture marker</html>"))
+				try { node.info(); fail("Expected setup error for $status $type") }
+				catch (e: IllegalStateException) {
+					assertTrue(e.message.orEmpty().contains(guidance))
+					assertFalse(e.message.orEmpty().contains("fixture marker"))
+				}
+			}
+			assertEquals(6, server.requestCount)
+		} finally { server.shutdown() }
+	}
+
 	@Test
 	fun authenticatedInfoAndStatusUsePinnedTlsWithoutFollowingRedirects() =
 		runBlocking<Unit> {

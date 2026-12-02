@@ -17,6 +17,9 @@ public struct LightningConnection: Codable, Equatable, Sendable {
     public var torProxy = "builtin"
     public init() {}
     public func validate() throws {
+        _ = try validatedForTransport()
+    }
+    fileprivate func validatedForTransport() throws -> Self {
         _ = try EndpointPolicy.validate(endpoint, tor: useTor, credentials: true)
         if useTor { try EndpointPolicy.validateTorProxy(torProxy) }
         guard !credential.isEmpty, !credential.contains(where: \.isNewline),
@@ -29,11 +32,41 @@ public struct LightningConnection: Codable, Equatable, Sendable {
         if implementation == .lnd {
             guard credential.count.isMultiple(of: 2), credential.allSatisfy(\.isHexDigit) else { throw ConnectionError.invalidCredential }
         }
-        if !certificateSHA256.isEmpty {
-            let pins = certificateSHA256.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            guard (1...4).contains(pins.count), pins.allSatisfy({ $0.utf8.count == 64 && $0.utf8.allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) } }) else {
-                throw ConnectionFieldError(field: "Certificate fingerprints", reason: "Enter up to four SHA256 fingerprints, each 64 hexadecimal characters, separated by commas.")
-            }
+        guard !certificateSHA256.isEmpty else { return self }
+        let entries = certificateSHA256.split(separator: ",", omittingEmptySubsequences: false)
+        let formatError = ConnectionFieldError(field: "Certificate fingerprints", reason: "Enter up to four SHA256 fingerprints separated by commas. Each has 64 hex digits, optionally grouped into pairs with colons.")
+        guard (1...4).contains(entries.count) else { throw formatError }
+        let pins = try entries.map { entry in
+            let value = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bytes = value.split(separator: ":", omittingEmptySubsequences: false)
+            guard bytes.count == 1 || (bytes.count == 32 && bytes.allSatisfy { $0.utf8.count == 2 }) else { throw formatError }
+            let hex = bytes.joined()
+            guard hex.utf8.count == 64, hex.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else { throw formatError }
+            return hex.lowercased()
+        }
+        var result = self
+        result.certificateSHA256 = pins.joined(separator: ",")
+        return result
+    }
+
+    public func verificationFailure(_ error: Error) -> String {
+        guard let urlError = error as? URLError else { return error.localizedDescription }
+        switch urlError.code {
+        case .secureConnectionFailed:
+            return "TLS negotiation failed. Check the HTTPS REST address and port shown by your node. For a private certificate, enter the SHA256 fingerprint of the certificate served at that address."
+        case .serverCertificateUntrusted, .serverCertificateHasUnknownRoot:
+            return "This device could not verify the REST server’s certificate. Check the hostname and your node’s CA setup on this device, or enter the trusted REST leaf certificate’s SHA256 fingerprint."
+        case .serverCertificateHasBadDate, .serverCertificateNotYetValid:
+            return "The REST certificate is outside its validity period. Check the clocks on this device and your node, then check the certificate dates."
+        case .clientCertificateRequired, .clientCertificateRejected:
+            return "This server requires a TLS client certificate. Paperclip needs a Lightning REST endpoint that accepts a node credential over HTTPS."
+        case .timedOut:
+            return useTor
+                ? "The node did not respond through Tor. Check its REST address, port, and availability over Tor."
+                : "The node did not respond. Check its REST address and port, and that this device can reach your node’s network."
+        case .cannotFindHost, .dnsLookupFailed:
+            return "The node address could not be resolved. Check the hostname and network. Onion addresses require Tor."
+        default: return error.localizedDescription
         }
     }
 }
@@ -122,7 +155,7 @@ public actor LightningNode {
     }
     init(connection: LightningConnection, configuration: URLSessionConfiguration, diagnostics: (@Sendable (LightningTransportEvent) -> Void)? = nil) throws {
         self.diagnostics = diagnostics
-        try connection.validate()
+        let connection = try connection.validatedForTransport()
         self.connection = connection
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
@@ -155,7 +188,14 @@ public actor LightningNode {
         guard let response = response as? HTTPURLResponse else { throw ConnectionError.response }
         diagnostics?(.httpStatus(response.statusCode))
         if (300..<400).contains(response.statusCode) { throw ConnectionError.redirect }
+        if path == "v1/getinfo", connection.implementation == .lnd,
+           response.statusCode == 415 || ((200..<300).contains(response.statusCode) &&
+                (response.mimeType == "text/html" || response.mimeType?.hasPrefix("application/grpc") == true)) {
+            throw LightningNodeError(message: "This address did not return LND REST node information. Copy the HTTPS REST address and port from LND’s connection settings. The dashboard and gRPC service use different endpoints.")
+        }
         guard (200..<300).contains(response.statusCode) else {
+            if connection.implementation == .lnd, ["v1/getinfo", "v1/channels"].contains(path), response.statusCode == 500,
+               let failure = Self.lndReadAuthorizationFailure(data) { throw failure }
             if path.hasPrefix("v2/offers"), [404, 501].contains(response.statusCode) {
                 throw LightningNodeError(message: "This node does not expose XBT LND’s BOLT12 offers API. Check its version and offersrpc support.")
             }
@@ -174,6 +214,19 @@ public actor LightningNode {
         guard data.count < 8 * 1024 * 1024,
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ConnectionError.response }
         return json
+    }
+    private static func lndReadAuthorizationFailure(_ data: Data) -> LightningNodeError? {
+        struct RPCError: Decodable { let code: Int; let message: String }
+        guard data.count <= 4096, let rpc = try? JSONDecoder().decode(RPCError.self, from: data) else { return nil }
+        switch rpc.code {
+        case 2 where rpc.message == "expected 1 macaroon, got 0":
+            return LightningNodeError(message: "LND did not receive the macaroon. Check your REST address and that its proxy forwards the Grpc-Metadata-macaroon header.")
+        case 2 where rpc.message == "cannot determine data format of binary-encoded macaroon":
+            return LightningNodeError(message: "LND could not read this macaroon. Copy the complete hex macaroon from this node’s connection settings.")
+        case 16: return LightningNodeError(message: "LND rejected the macaroon. Check the credential in this node’s connection settings.")
+        case 7: return LightningNodeError(message: "The macaroon lacks permission for this request. Read-only access covers node information and channel balances.")
+        default: return nil
+        }
     }
     private func response(for request: URLRequest, path: String) async throws -> (Data, URLResponse) {
         for attempt in 0...1 {

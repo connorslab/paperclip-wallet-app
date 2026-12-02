@@ -267,13 +267,21 @@ struct LightningView: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("REST address").font(.subheadline.weight(.semibold))
-                    TextField(connection.implementation == .cln ? "https://your-node:3010" : "https://your-node:8180", text: $connection.endpoint)
+                    TextField(connection.implementation == .cln ? "https://your-node:3010" : "https://host:port", text: $connection.endpoint)
                         .accessibilityIdentifier("node-rest-address")
                         .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if connection.implementation == .lnd {
+                        Text("Copy the complete REST address from LND’s connection settings. Keep the displayed hostname and port so the certificate matches.")
+                            .font(.caption).foregroundStyle(PaperclipTheme.muted)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text(connection.implementation == .cln ? "Access rune" : "Macaroon (hex)").font(.subheadline.weight(.semibold))
                     SecureField("Saved only on this device", text: $connection.credential).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if connection.implementation == .lnd {
+                        Text("Read-only access covers verification and channel balances. Use Lightning wallet access to send and receive.")
+                            .font(.caption).foregroundStyle(PaperclipTheme.muted)
+                    }
                 }
             }.disabled(pending != nil || busy || connecting)
             } secondary: {
@@ -284,7 +292,7 @@ struct LightningView: View {
                     Text("Certificate fingerprints · optional").font(.subheadline.weight(.semibold))
                     TextField("SHA256 of the REST certificate", text: $connection.certificateSHA256)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Text("Separate trusted SHA256 fingerprints with commas.")
+                    Text("For a private certificate, copy the REST server’s leaf certificate fingerprint from your trusted node settings. Hex pairs may include colons. Separate multiple fingerprints with commas.")
                         .font(.caption).foregroundStyle(PaperclipTheme.muted)
                 }
                 Label("Credentials stay on this device", systemImage: "lock.shield").font(.caption)
@@ -403,17 +411,6 @@ struct LightningView: View {
                     }
                 }
     }
-    private func connectionFailure(_ error: Error) -> String {
-        if let error = error as? URLError, error.code == .timedOut {
-            return connection.useTor
-                ? "The node did not respond through Tor. Check its REST address, port, and availability over Tor. Your saved settings have been kept."
-                : "The node did not respond. Check its REST address and port, and that this device can reach your node’s network. Your saved settings have been kept."
-        }
-        if let error = error as? URLError, [.cannotFindHost, .dnsLookupFailed].contains(error.code) {
-            return "The node address could not be resolved. Check the hostname and network; .onion addresses require Tor."
-        }
-        return error.localizedDescription
-    }
     private func run(_ label: String = "Working…", _ action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         busy = true; message = ""; operation = label
@@ -436,7 +433,7 @@ struct LightningView: View {
             payments.load()
             if !connection.endpoint.isEmpty { try await establish(connection, save: false) }
         } catch {
-            if !Task.isCancelled && !(error is CancellationError) && (error as? URLError)?.code != .cancelled { connectionError = connectionFailure(error) }
+            if !Task.isCancelled && !(error is CancellationError) && (error as? URLError)?.code != .cancelled { connectionError = connection.verificationFailure(error) }
         }
     }
     private func refreshNode() async {
@@ -444,7 +441,7 @@ struct LightningView: View {
               savedConnection == connection else { return }
         if client == nil || !connectionError.isEmpty {
             do { try await establish(connection, save: false) }
-            catch { if !Task.isCancelled && !(error is CancellationError) && (error as? URLError)?.code != .cancelled { connectionError = connectionFailure(error) } }
+            catch { if !Task.isCancelled && !(error is CancellationError) && (error as? URLError)?.code != .cancelled { connectionError = connection.verificationFailure(error) } }
         } else { await refreshBalance() }
     }
     private func refreshBalance() async {
@@ -459,7 +456,7 @@ struct LightningView: View {
             balanceStatus = "Updated " + Date().formatted(date: .omitted, time: .shortened)
         } catch {
             guard generation == connectionGeneration, !Task.isCancelled else { return }
-            connectionError = connectionFailure(error)
+            connectionError = connection.verificationFailure(error)
             balanceStatus = balanceChecked.map { "Last known balance · " + $0.formatted(date: .omitted, time: .shortened) } ?? "Balance unavailable"
         }
     }
@@ -508,7 +505,7 @@ struct LightningView: View {
             do { try await establish(connection, save: persist) }
             catch {
                 if !Task.isCancelled && !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                    connectionError = connectionFailure(error)
+                    connectionError = connection.verificationFailure(error)
                     throw WalletFailure(message: connectionError)
                 }
                 throw error
