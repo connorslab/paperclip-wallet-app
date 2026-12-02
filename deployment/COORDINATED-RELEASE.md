@@ -12,6 +12,12 @@ sections identify the builds tested on each platform. Do not reuse an uploaded
 build number, rewrite an existing release tag, or replace a published binary in
 place.
 
+## Mobile LND connection hotfix, December 1, 2026
+
+iOS 0.2.0 (85) is available to external testers in the Paperclip Beta group. The setup screen distinguishes TLS negotiation and certificate failures from an incorrect REST endpoint or a rejected macaroon. It accepts colon-separated SHA-256 certificate fingerprints and explains which LND access presets cover connection checks and payments. All 147 Swift tests and the native setup UI test passed. An iOS 27.2 simulator verified pinned HTTPS and confirmed that failed TLS checks sent no macaroon. [Public TestFlight](https://testflight.apple.com/join/GJNNFBEj)
+
+Android 0.2.0 (9) passed an in-place upgrade from build 8 on Android 16 with the existing app signer. The watch-only wallet survived the upgrade. The signed app rejected an incorrect pin before sending credentials, identified a permission error from the test node, and read node and channel information with a valid configuration. GitHub and F-Droid publication are pending the detached release checksum signature. Build 8 remains the public Android download.
+
 ## Mobile Jars maker and reconnection hotfix, December 1, 2026
 
 iOS 0.2.0 (84) and Android 0.2.0 (8) reconnect the last verified Jars pairing when the wallet is unlocked and Jars opens. Forgetting the connection clears the saved grant. If the host revokes the grant or restarts its Jars service, unlock Jars on the host and pair the phone again. [Public TestFlight](https://testflight.apple.com/join/GJNNFBEj) · [Signed Android release](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.4)
