@@ -16,7 +16,9 @@ place.
 
 iOS 0.2.0 (85) is available to external testers in the Paperclip Beta group. The setup screen distinguishes TLS negotiation and certificate failures from an incorrect REST endpoint or a rejected macaroon. It accepts colon-separated SHA-256 certificate fingerprints and explains which LND access presets cover connection checks and payments. All 147 Swift tests and the native setup UI test passed. An iOS 27.2 simulator verified pinned HTTPS and confirmed that failed TLS checks sent no macaroon. [Public TestFlight](https://testflight.apple.com/join/GJNNFBEj)
 
-Android 0.2.0 (9) passed an in-place upgrade from build 8 on Android 16 with the existing app signer. The watch-only wallet survived the upgrade. The signed app rejected an incorrect pin before sending credentials, identified a permission error from the test node, and read node and channel information with a valid configuration. GitHub and F-Droid publication are pending the detached release checksum signature. Build 8 remains the public Android download.
+Android 0.2.0 (9) is available through Paperclip’s F-Droid repository and as a direct APK. The GitHub APK and the F-Droid APK match the checksum signed with Paperclip’s established release key. All 18 public F-Droid files verified, and applying the signed incremental update to the build 8 catalog produced the published build 9 catalog exactly. [Wallet downloads](https://ark.paperclip-xbt.xyz/wallet/) · [APK and signed checksums](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.5)
+
+F-Droid 2.0.3 offered the update to an existing build 8 installation on Android 16. After installing build 9, the original watch-only wallet opened again, and the installed APK matched the signed GitHub checksum. The signed app rejected an incorrect pin before sending credentials, identified a permission error from the test node, and read node and channel information with a valid configuration.
 
 ## Mobile Jars maker and reconnection hotfix, December 1, 2026
 
