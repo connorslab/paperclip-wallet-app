@@ -7,6 +7,8 @@ use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router, debug_handler};
 
+use axum::http::header;
+use bitcoin::hashes::{Hash, sha256};
 use bitcoin::Amount;
 use bitcoin_ext::BlockHeight;
 #[cfg(feature = "web-ui")]
@@ -36,6 +38,8 @@ pub fn router() -> Router<Arc<ServerState>> {
 		.route("/identity", get(identity))
 		.route("/create", post(create_wallet))
 		.route("/create-with-entropy", post(create_wallet_with_entropy))
+		.route("/prepare-seed", post(prepare_seed))
+		.route("/create-verified", post(create_verified))
 		.route("/platform-node", get(platform_node))
 		.route("/creation-options", get(creation_options))
 		.route("/mnemonic", get(mnemonic))
@@ -274,6 +278,46 @@ pub async fn create_wallet(
 	State(state): State<Arc<ServerState>>,
 	Json(req): Json<bark_json::web::CreateWalletRequest>,
 ) -> HandlerResult<Json<bark_json::web::CreateWalletResponse>> {
+	create_inner(state, req, None).await
+}
+
+/// Generate only for an empty profile. This route cannot read a saved seed.
+/// A newer preview supersedes the old one, including in another browser tab.
+async fn prepare_seed(
+	State(state): State<Arc<ServerState>>,
+	Json(generation): Json<bark_json::web::SeedGeneration>,
+) -> HandlerResult<impl axum::response::IntoResponse> {
+	let _lifecycle = state.wallet_lifecycle.lock().await;
+	if state.auth_token.is_none() || state.wallet.read().is_some() || state.on_wallet_create.is_none() {
+		badarg!("Seed setup requires authenticated access to an empty wallet");
+	}
+	let Some(generate) = state.prepare_seed else { badarg!("Seed setup unavailable") };
+	let phrase = generate(generation).badarg("Invalid wallet entropy selection")?;
+	*state.seed_check.lock() = Some((std::time::Instant::now(), sha256::Hash::hash(phrase.as_bytes())));
+	Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(serde_json::json!({"words": phrase}))))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifiedSetup {
+	wallet: bark_json::web::CreateWalletRequest,
+	words: String,
+}
+
+async fn create_verified(
+	State(state): State<Arc<ServerState>>,
+	Json(setup): Json<VerifiedSetup>,
+) -> HandlerResult<Json<bark_json::web::CreateWalletResponse>> {
+	let req = setup.wallet;
+	if req.force || req.mnemonic.is_some() || req.seed_generation.is_some() || req.birthday_height.is_some() {
+		badarg!("Verified setup requires a new wallet without restore options");
+	}
+	create_inner(state, req, Some(setup.words)).await
+}
+
+async fn create_inner(
+	state: Arc<ServerState>, req: bark_json::web::CreateWalletRequest, verified_seed: Option<String>,
+) -> HandlerResult<Json<bark_json::web::CreateWalletResponse>> {
 	let _lifecycle = state.wallet_lifecycle.lock().await;
 
 	if state.wallet.read().is_some() {
@@ -281,7 +325,14 @@ pub async fn create_wallet(
 	}
 
 	if let Some(on_wallet_create) = state.on_wallet_create.as_ref() {
-		let wallet = on_wallet_create(req).await?;
+		let pending = state.seed_check.lock().take();
+		if let Some(words) = &verified_seed {
+			if !pending.is_some_and(|(time, digest)| time.elapsed() < Duration::from_secs(1800)
+				&& digest == sha256::Hash::hash(words.as_bytes())) {
+				badarg!("Seed verification expired or changed. Start setup again.");
+			}
+		}
+		let wallet = on_wallet_create(req, verified_seed).await?;
 		let wallet = ServerWallet::new(wallet, state.shutdown.clone());
 
 		let fingerprint = wallet.fingerprint().to_string();

@@ -48,7 +48,8 @@ use bark_json::web::CreateWalletRequest;
 type BoxFuture<T> =
 	Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
-pub type OnWalletCreate = dyn Fn(CreateWalletRequest)
+/// The second argument is present only after the server verifies a new seed.
+pub type OnWalletCreate = dyn Fn(CreateWalletRequest, Option<String>)
 	-> BoxFuture<anyhow::Result<Wallet>> + Send + Sync;
 
 pub type OnWalletDelete = dyn Fn()
@@ -57,6 +58,8 @@ pub type OnWalletDelete = dyn Fn()
 /// A hook that returns the wallet's BIP-39 mnemonic phrase.
 pub type OnGetMnemonic = dyn Fn()
 	-> BoxFuture<anyhow::Result<String>> + Send + Sync;
+
+type PrepareSeed = fn(bark_json::web::SeedGeneration) -> anyhow::Result<String>;
 
 const CRATE_VERSION : &'static str = env!("CARGO_PKG_VERSION");
 
@@ -223,6 +226,7 @@ pub struct SharedState {
 	/// A hook to be called when a wallet is created, returning a
 	/// [Wallet] to be added to the server state
 	on_wallet_create: Option<Box<OnWalletCreate>>,
+	prepare_seed: Option<PrepareSeed>,
 	/// A hook to be called when a wallet is deleted,
 	///in addition to removing the wallet from the server state
 	on_wallet_delete: Option<Box<OnWalletDelete>>,
@@ -237,6 +241,8 @@ pub struct SharedState {
 	/// create would see the empty state and build a wallet whose files the
 	/// wipe then removes.
 	wallet_lifecycle: tokio::sync::Mutex<()>,
+	/// Per-profile, one-use commitment. Never store a pending phrase.
+	seed_check: parking_lot::Mutex<Option<(std::time::Instant, bitcoin::hashes::sha256::Hash)>>,
 
 	/// A map of websocket tickets to their creation time
 	///
@@ -263,6 +269,7 @@ pub struct ServerStateBuilder {
 	wallet: Option<Wallet>,
 	auth_token: Option<AuthToken>,
 	on_wallet_create: Option<Box<OnWalletCreate>>,
+	prepare_seed: Option<PrepareSeed>,
 	on_wallet_delete: Option<Box<OnWalletDelete>>,
 	on_get_mnemonic: Option<Box<OnGetMnemonic>>,
 	#[cfg(feature = "web-ui")]
@@ -277,6 +284,7 @@ impl ServerStateBuilder {
 			wallet: None,
 			auth_token: None,
 			on_wallet_create: None,
+			prepare_seed: None,
 			on_wallet_delete: None,
 			on_get_mnemonic: None,
 			#[cfg(feature = "web-ui")]
@@ -291,6 +299,11 @@ impl ServerStateBuilder {
 
 	pub fn auth_token(mut self, token: impl Into<Option<AuthToken>>) -> Self {
 		self.auth_token = token.into();
+		self
+	}
+
+	pub fn prepare_seed(mut self, generate: PrepareSeed) -> Self {
+		self.prepare_seed = Some(generate);
 		self
 	}
 
@@ -347,6 +360,8 @@ impl ServerStateBuilder {
 			shutdown: shutdown,
 			auth_token: self.auth_token,
 			on_wallet_create: self.on_wallet_create,
+			prepare_seed: self.prepare_seed,
+			seed_check: parking_lot::Mutex::new(None),
 			on_wallet_delete: self.on_wallet_delete,
 			on_get_mnemonic: self.on_get_mnemonic,
 			wallet_lifecycle: tokio::sync::Mutex::new(()),

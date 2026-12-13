@@ -479,7 +479,7 @@ async fn wallet_state(
 		let datadir = datadir.clone();
 		let host_wallets = host_wallets.clone();
 
-		move |req: CreateWalletRequest| {
+		move |mut req: CreateWalletRequest, verified_seed: Option<String>| {
 			let datadir = datadir.clone();
 			let host_wallets = host_wallets.clone();
 
@@ -489,7 +489,12 @@ async fn wallet_state(
 					BarkNetwork::Regtest => bitcoin::Network::Regtest,
 					BarkNetwork::Signet | BarkNetwork::Mutinynet => bitcoin::Network::Signet,
 				};
-				let create_opts = wallet_create_request_to_create_opts(req)?;
+				// Verified words came from this host. Keep the fresh-wallet
+				// birthday and RPC checks, even though the words are now explicit.
+				let verified = verified_seed.is_some();
+				if verified { req.mnemonic = verified_seed; }
+				let mut create_opts = wallet_create_request_to_create_opts(req)?;
+				create_opts.generated_mnemonic |= verified;
 				let mnemonic = create_opts.mnemonic.as_ref().context("Wallet entropy was not resolved")?;
 				let mut identities = host_wallets.lock().await;
 				identities.claim(&datadir, Identity::new(network, mnemonic))
@@ -545,6 +550,11 @@ async fn wallet_state(
 	Ok(ServerState::builder()
 		.wallet(wallet_opt)
 		.auth_token(auth_token)
+		.prepare_seed(|generation| {
+			let phrase = bark_cli::seed::resolve(None, Some(generation))?
+				.context("Missing wallet entropy")?;
+			Ok(phrase.to_string())
+		})
 		.on_wallet_create(on_wallet_create)
 		.on_wallet_delete(on_wallet_delete)
 		.on_get_mnemonic(on_get_mnemonic))

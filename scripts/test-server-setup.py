@@ -58,6 +58,8 @@ def daemon(binary, wallet, environment):
                               'Content-Type': 'application/json'},
                               data=json.dumps(body).encode() if body is not None else None)
                 with HTTP.open(req, timeout=15) as response:
+                    if path == 'v1/wallet/prepare-seed':
+                        assert 'no-store' in response.headers.get('Cache-Control', '')
                     return json.load(response)
             yield call
         finally:
@@ -186,6 +188,44 @@ class RegtestKnots:
                 'getrawmempool':[], 'estimatesmartfee':{'feerate':0.00004, 'blocks':2}}.get(method)
 
 
+def must_reject(api, path, body, expected=400):
+    try:
+        api('v1/wallet/' + path, body)
+    except HTTPError as error:
+        assert error.code == expected, (path, error.code)
+    else:
+        raise AssertionError('Unexpected success for ' + path)
+
+
+def verified_setup(api, body, wallet):
+    config = dict(body)
+    generation = config.pop('seed_generation')
+    def preview():
+        return api('v1/wallet/prepare-seed', generation)['words']
+    def payload(words):
+        return dict(wallet=config, words=words)
+    first = preview()
+    second = preview()
+    assert first != second and len(second.split()) == generation['words']
+    assert not (wallet / 'mnemonic').exists()
+    must_reject(api, 'create-verified', payload(first))
+    must_reject(api, 'create-verified', payload(second))
+    words = preview()
+    must_reject(api, 'create-verified', payload(words + ' extra'))
+    assert not (wallet / 'mnemonic').exists()
+    words = preview()
+    for override in (dict(force=True), dict(birthday_height=0), dict(seed_generation=generation), dict(mnemonic=words)):
+        must_reject(api, 'create-verified', dict(wallet={**config, **override}, words=words))
+    assert not (wallet / 'mnemonic').exists()
+    created = api('v1/wallet/create-verified', payload(words))
+    assert set(created) == {'fingerprint'} and created['fingerprint']
+    assert (wallet / 'mnemonic').read_text().strip() == words
+    must_reject(api, 'prepare-seed', generation)
+    must_reject(api, 'create-verified', payload(words))
+    must_reject(api, 'mnemonic', None, 404)
+    return created['fingerprint']
+
+
 def exercise_knots_creation(binary, address):
     with knots_adapter(RegtestKnots(), 0) as (root, env, index, connect):
         connect()
@@ -200,7 +240,7 @@ def exercise_knots_creation(binary, address):
                 raise AssertionError('Accepted empty index')
             assert not (root/'wallet/mnemonic').exists()
             assert index.sync()['synced']
-            created = api('v1/wallet/create-with-entropy', body)['fingerprint']
+            created = verified_setup(api, body, root / 'wallet')
             assert created and api('v1/wallet/identity')['segwit_account']
         with daemon(binary, root/'wallet', env) as api:
             assert api('v1/wallet')['fingerprint'] == created
@@ -235,7 +275,7 @@ def exercise(binary, platform, layout, body):
                 raise AssertionError('Unknown wallet data was accepted')
             assert unknown.read_bytes() == b'keep' and not (wallet / 'mnemonic').exists()
             unknown.unlink()
-            api('v1/wallet/create-with-entropy', body)
+            verified_setup(api, body, wallet)
             assert api('v1/wallet/identity')['segwit_account']
             prefixes = {'v1/segwit/onchain/': 'bcrt1q', 'v1/onchain/': 'bcrt1p'}
             addresses = {}
