@@ -46,6 +46,7 @@ internal fun HardwarePayment(s: WalletState, model: WalletModel, boarding: Boole
 	var amount by remember(s.activeID) { mutableStateOf("") }
 	var maximum by remember { mutableStateOf(false) }
 	var scanning by remember { mutableStateOf(false) }
+	var scanningRecipient by remember(s.activeID) { mutableStateOf(false) }
 	var collector by remember(s.activeID) { mutableStateOf(SigningQrCollector()) }
 	var prepared by remember(s.activeID) { mutableStateOf<JSONObject?>(null) }
 	var verified by remember(s.activeID) { mutableStateOf("") }
@@ -90,6 +91,15 @@ internal fun HardwarePayment(s: WalletState, model: WalletModel, boarding: Boole
 					label = { Text("XBT address") },
 					modifier = Modifier.fillMaxWidth(),
 				)
+				TextButton(onClick = { scanningRecipient = true }, enabled = !s.busy) { Text("Scan recipient") }
+				if (scanningRecipient && !s.busy)
+					QrScanner(onClose = { scanningRecipient = false }) { frame ->
+						val payment = PaymentInput.onchainRecipient(frame)
+						destination = payment.destination
+						maximum = false
+						amount = payment.amount?.let { unit.input(it) }.orEmpty()
+						true
+					}
 			}
 			OutlinedTextField(
 				amount,

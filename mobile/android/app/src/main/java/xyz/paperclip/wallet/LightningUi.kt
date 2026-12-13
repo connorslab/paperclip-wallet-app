@@ -57,6 +57,7 @@ internal fun NodeLightning(model: LightningModel, initialPage: String = "balance
 	if (scanning)
 		QrScanner(onClose = { scanning = false }) { frame ->
 			invoice = PaymentInput.scan(frame).destination
+			amount = ""
 			model.clearReview()
 			true
 		}

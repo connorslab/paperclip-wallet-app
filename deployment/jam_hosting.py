@@ -8,6 +8,7 @@ DEFAULT_NODE_APP = 'kilombino-bitcoin-knots'
 NODE_EXPORTS = {
     DEFAULT_NODE_APP: ('APP_KILOMBINO_KNOTS', 'NODE_IP'),
     'blake2b-bitcoin-knots': ('APP_BLAKE2B', 'RPC_HOST'),
+    'paulscode-knots-blake2b': ('APP_KNOTS_BLAKE2B', 'NODE_IP'),
     'bitcoin': ('APP_BITCOIN', 'NODE_IP'),
 }
 
@@ -51,6 +52,7 @@ def add_bundled_jam(directory, image, app, node_app):
     # The wallet owns the namespace: a failed/stopped Jam must not take the
     # wallet UI down or prevent users reaching recovery and connection settings.
     wallet['volumes'].append('${APP_DATA_DIR}/jam-public:/run/paperclip-jam-public:ro')
+    wallet['environment']['PAPERCLIP_UMBREL_INDEXERS'] = '${APP_PAPERCLIP_INDEXERS:-}'
     wallet['environment']['BARKD_JARS_PAIRING_ONION'] = '${APP_HIDDEN_SERVICE:-}'
     wallet['environment']['BARKD_JARS_PAIRING_HTTPS_ORIGINS'] = '${APP_PAPERCLIP_JARS_PAIRING_HTTPS_ORIGINS:-}'
     wallet['environment']['BARKD_JARS_PAIRING_CA_PEM'] = '${APP_PAPERCLIP_JARS_PAIRING_CA_PEM:-}'

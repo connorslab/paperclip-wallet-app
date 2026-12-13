@@ -41,9 +41,9 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await page.goto('http://wallet.test/');await page.locator('#token').fill('fixture-token');await page.getByRole('button',{name:'Unlock wallet',exact:true}).click();await page.locator('#wallet').waitFor({state:'visible'});
   await page.locator('.view-nav [data-view=lightning]').click();await page.locator('[data-screen=lightning] [data-view=bridge]').click();await page.locator('[data-screen=bridge] [data-view=bridge-reusable]').click();
   await page.locator('#reusable-health').filter({hasText:'Live'}).waitFor();
-  await page.locator('#reusable-destination').fill(destination);await page.locator('#reusable-create button').last().click();
+  await page.locator('#reusable-destination').fill(destination);await page.locator('#reusable-create button:not(.scan-payment)').last().click();
   await page.locator('.review-sheet').waitFor({state:'visible'});assert.match(await page.locator('.review-sheet').textContent(),/Recipient receivesXBT/);await page.keyboard.press('Escape');assert.equal(calls.length,0);
-  await page.locator('#reusable-create button').last().click();await page.locator('.review-sheet .review-actions button').last().click();await page.locator('#reusable-message').filter({hasText:'not confirmed'}).waitFor();
+  await page.locator('#reusable-create button:not(.scan-payment)').last().click();await page.locator('.review-sheet .review-actions button').last().click();await page.locator('#reusable-message').filter({hasText:'not confirmed'}).waitFor();
   await page.locator('#reusable-records button').click();assert(await page.locator('#reusable-retry').isVisible());
   await page.locator('#reusable-check').click();await page.locator('#reusable-state').filter({hasText:'ready'}).waitFor();await page.locator('[data-screen=bridge-reusable] .receive-qr').waitFor({state:'visible'});
   assert.equal(calls.filter(x=>x.action==='register').length,1,'Lookup never creates another registration');

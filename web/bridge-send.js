@@ -157,16 +157,23 @@
       let breakdown, intent, body, endpoint;
       if (method === 'ark') {
         if (review.funding_amount_sat !== row.pay_sat || !Number.isSafeInteger(review.fees_and_reserves_sat) || review.fees_and_reserves_sat < 0 || !whole(review.maximum_total_sat) || review.maximum_total_sat > 2100000000000000 || BigInt(review.maximum_total_sat) !== BigInt(row.pay_sat) + BigInt(review.fees_and_reserves_sat)) throw new Error('The Ark funding review changed. Nothing was submitted.');
-        breakdown = 'Ark funds: ' + row.pay_sat.toLocaleString() + ' XBT sats\nFees and recovery reserves: ' + review.fees_and_reserves_sat.toLocaleString() + ' XBT sats\nMaximum total: ' + review.maximum_total_sat.toLocaleString() + ' XBT sats';
+        breakdown = [['Ark funds', row.pay_sat.toLocaleString() + ' XBT sats'],
+          ['Fees and recovery reserves',review.fees_and_reserves_sat.toLocaleString() + ' XBT sats'],
+          ['Maximum total',review.maximum_total_sat.toLocaleString() + ' XBT sats']];
         intent = {source:'ark',maximum_total_sat:review.maximum_total_sat,state:'unknown'};
         body = {hash:row.hash,request_id:review.request_id,maximum_total_sat:review.maximum_total_sat}; endpoint = 'bridge/fund-ark';
       } else {
         if (review.node_id !== expectedNode || review.amount_msat !== row.funding_msat || review.maximum_fee_sat !== fee || !msat(review.maximum_total_msat) || BigInt(review.maximum_total_msat) !== BigInt(row.funding_msat) + BigInt(fee) * 1000n) throw new Error('The funding review changed. Nothing was submitted.');
-        breakdown = 'Node funds: ' + sats(row.funding_msat) + '\nMaximum routing fee: ' + fee.toLocaleString() + ' XBT sats\nMaximum total: ' + sats(review.maximum_total_msat) + '\n\nFunding node: ' + expectedNode;
+        breakdown = [['Node funds',sats(row.funding_msat)], ['Maximum routing fee',fee.toLocaleString() + ' XBT sats'],
+          ['Maximum total',sats(review.maximum_total_msat)]];
         intent = {node_id:expectedNode,maximum_fee_sat:fee,state:'unknown'};
         body = {hash:row.hash,maximum_fee_sat:fee,request_id:review.request_id}; endpoint = 'bridge/fund';
       }
-      const approved = await PaperclipReview.ask('Pay through Paperclip Bridge\n\nRecipient receives: ' + sats(row.target_msat,'BTC') + '\n' + breakdown + '\n\nPayment reference: ' + row.hash);
+      const approved = await PaperclipReview.payment({
+        title:'Pay through Paperclip Bridge', route:method === 'ark' ? 'Ark XBT \u2192 BTC' : 'Lightning node XBT \u2192 BTC',
+        amount:sats(row.target_msat,'BTC'), costs:breakdown, references:[
+          ...(method === 'ark' ? [] : [['Funding node',expectedNode]]), ['Payment reference',row.hash]]
+      });
       if (!approved || !reviewCurrent(saved)) return;
       if (expired(row)) throw new Error('The quote expired while you reviewed it. Nothing was submitted.');
       // Only a server journal check can prove an interrupted preflight did not submit.

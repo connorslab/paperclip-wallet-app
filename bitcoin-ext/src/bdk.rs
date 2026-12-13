@@ -430,6 +430,17 @@ pub trait WalletExt: BorrowMut<Wallet> {
 		fees: MakeCpfpFees,
 		signers: &SignersContainer,
 	) -> Result<Transaction, CpfpInternalError> {
+		self.make_signed_p2a_cpfp_excluding(tx, fees, signers, &[])
+	}
+
+	/// Keep chain-specific immature outputs out of every fee-selection attempt.
+	fn make_signed_p2a_cpfp_excluding(
+		&mut self,
+		tx: &Transaction,
+		fees: MakeCpfpFees,
+		signers: &SignersContainer,
+		excluded: &[OutPoint],
+	) -> Result<Transaction, CpfpInternalError> {
 		let wallet = self.borrow_mut();
 		let (fee_anchor_point, fee_anchor_txout) = tx.fee_anchor()
 			.ok_or_else(|| CpfpInternalError::NoFeeAnchor(tx.compute_txid()))?;
@@ -453,6 +464,8 @@ pub trait WalletExt: BorrowMut<Wallet> {
 				.coin_selection(WithGuaranteedChange(DefaultCoinSelectionAlgorithm::default()));
 			b.only_witness_utxo();
 			b.exclude_unconfirmed();
+			// Preserve exclusions installed by exclude_unconfirmed above.
+			for point in excluded { b.add_unspendable(*point); }
 			b.version(tx.version.0); // Preserve the parent relay profile.
 			b.add_fee_anchor_spend(fee_anchor_point, fee_anchor_txout);
 			b.drain_to(change_addr.address.script_pubkey());

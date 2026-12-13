@@ -33,6 +33,15 @@ import kotlinx.coroutines.launch
 	var draft by remember { mutableStateOf<JoinBlaketSendDraft?>(null) }
 	var review by remember { mutableStateOf<JoinBlaketSendReview?>(null) }
 	var result by remember { mutableStateOf<JoinBlaketPayment?>(null) }
+	var scanningRecipient by remember(jar, auth, withdrawal, bond) { mutableStateOf(false) }
+	if (scanningRecipient && !busy && !attempted && bond == null && review == null)
+		QrScanner(onClose = { scanningRecipient = false }) { frame ->
+			val payment = PaymentInput.onchainRecipient(frame, sweep = withdrawal != null)
+			destination = payment.destination
+			amount = payment.amount?.toString().orEmpty()
+			message = "Check the recipient and amount before reviewing."
+			true
+		}
 	val scroll = rememberScrollState()
 	LaunchedEffect(review?.payment?.id, result?.state, attempted) { scroll.scrollTo(0) }
 	val scope = rememberCoroutineScope()
@@ -114,7 +123,12 @@ import kotlinx.coroutines.launch
 								}
 								ReviewDetailRow("Selected total", sats(selectedCoins.sumOf { it.value }))
 								Text(bond.first,style=MaterialTheme.typography.bodySmall)
-							} else OutlinedTextField(destination, { destination = it }, label = { Text("XBT address") }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
+							} else {
+								OutlinedTextField(destination, { destination = it }, label = { Text("XBT address") }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
+								TextButton(onClick = { scanningRecipient = true }, enabled = !busy, modifier = Modifier.testTag("jars-scan-recipient")) {
+									Text(if (withdrawal == null) "Scan recipient" else "Scan address without amount")
+								}
+							}
 							if (withdrawal != null) {
                                 ReviewDetailRow("Bond value", sats(withdrawal.valueSat))
                                 ReviewDetailRow("Unlock date", withdrawal.unlockDescription)

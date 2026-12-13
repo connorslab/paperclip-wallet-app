@@ -26,7 +26,7 @@ async function api(path, body, method, signal) {
   const separateWallet = ['joinblaket/connection','joinblaket/request','joinblaket/pairings','joinblaket/pairings/revoke'].includes(path);
   const qrRecovery = path==='submissions' && (body===undefined || body?.operation==='hardware/board/commit') || ['submissions/ack','submissions/check'].includes(path);
   if (account && !qrRecovery && !path.startsWith('hardware/') && !path.startsWith('/api/profiles') && !separateWallet) throw new Error('This action belongs to the hot wallet. Switch wallets first.');
-  const mutation = (body !== undefined || (method && method !== 'GET')) && !(path === 'hardware/request' && body?.operation === 'refresh');
+  const mutation = (body !== undefined || (method && method !== 'GET')) && !(path === 'hardware/request' && ['refresh','inventory'].includes(body?.operation));
   if (mutation) { walletMutations++; globalThis.PaperclipAccounts?.busyChanged(); }
   try {
     const result = await PaperclipTransport.request(path, {body, method, token, profile: separateWallet ? '' : globalThis.PaperclipAccounts?.hotProfileId || '', signal, ...(path === 'joinblaket/request' && body?.operation === 'prepare_payment' && body.send?.coinjoin === true ? {timeoutMs:190000} : path === 'submissions' && body !== undefined ? {timeoutMs:190000} : path === 'hardware/request' ? {timeoutMs:150000} : (path.startsWith('remote-node/') || ['bridge/quotes','bridge/prepare-funding','bridge/fund','bridge/prepare-ark-funding','bridge/fund-ark'].includes(path)) ? {timeoutMs:190000} : path === 'bridge/check' ? {timeoutMs:60000} : {})});
@@ -39,6 +39,9 @@ async function api(path, body, method, signal) {
     throw error;
   }
   finally { if (mutation) { walletMutations--; globalThis.PaperclipAccounts?.busyChanged(); } }
+}
+function showUpdateTime(complete) {
+  $('refresh-state').textContent = complete ? 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) : 'Some data unavailable';
 }
 let updateInFlight = null;
 let nextAutomaticUpdate = 0;
@@ -61,6 +64,15 @@ async function updateBalances(sessionToken) {
   const hasChainBalance = Number.isSafeInteger(chain?.confirmed_sat) && chain.confirmed_sat >= 0;
   $('ark-balance').textContent = hasArkBalance ? balance.spendable_sat.toLocaleString() : 'Unavailable';
   $('chain-balance').textContent = hasChainBalance ? chain.confirmed_sat.toLocaleString() : 'Unavailable';
+  $('payment-balance').textContent = hasChainBalance ? chain.confirmed_sat.toLocaleString() + ' sats' : 'Unavailable';
+  $('chain-unit').hidden = !hasChainBalance;
+  $('ark-unit').hidden = !hasArkBalance;
+  $('chain-immature').textContent = hasChainBalance ? rewardBalance(chain.immature_sat) : '';
+  $('chain-meta').hidden = !hasChainBalance;
+  const pending = [chain?.trusted_pending_sat, chain?.untrusted_pending_sat];
+  const pendingTotal = pending.every(n => Number.isSafeInteger(n) && n >= 0) ? pending[0] + pending[1] : 0;
+  $('pending-balance').textContent = hasChainBalance && Number.isSafeInteger(pendingTotal) && pendingTotal > 0
+    ? ' \u00b7 ' + pendingTotal.toLocaleString() + ' sats pending' : '';
   $('vtxos').textContent = JSON.stringify({balance, onchain: chain, vtxos}, null, 2);
   vtxoSnapshot = {balance: balance || {}, rows: Array.isArray(vtxos) ? vtxos : [], tip: Number.isSafeInteger(tip?.tip_height) ? tip.tip_height : null};
   renderVtxos();
@@ -72,6 +84,8 @@ async function updateBalances(sessionToken) {
   nextAutomaticUpdate = Date.now() + (incomplete ? 120000 : 30000);
   $('wallet-readiness').hidden = !incomplete;
   $('wallet-readiness').textContent = incomplete ? 'Some wallet data is unavailable. Your node may be syncing or busy. Check connections in Settings before sending.' : '';
+  showUpdateTime(!incomplete);
+  globalThis.PaperclipLedger?.walletUpdated(chain, tip?.tip_height);
   return !incomplete;
 }
 async function run(button, operation) {
@@ -110,7 +124,7 @@ async function connectWallet() {
     if (submissionJournal && !globalThis.PaperclipAccounts?.selectedId) await syncSubmissions();
     if ($('remember-session').checked) sessionWrite('paperclip.session', token);
     status('Signed in. Loading balances\u2026');
-    void update().then(complete => { if (token === session) status(complete ? 'Wallet updated.' : 'Signed in. Some wallet data is unavailable.'); }).catch(() => { if (token === session) status('Signed in. Check connections in Settings.'); });
+    void update().then(complete => { if (token === session && $('status').textContent.startsWith('Signed in. Loading')) status(complete ? '' : 'Signed in. Some wallet data is unavailable.'); }).catch(() => { if (token === session) status('Signed in. Check connections in Settings.'); });
 }
 async function unlockWallet(value) {
   token = accessToken(value);
@@ -130,17 +144,17 @@ async function unlockWallet(value) {
           try {
             const url = new URL(defaults.arkServer);
             if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
-              $('setup-asp').value = defaults.arkServer;
+              $('setup-asp').value = url.href === 'https://ark.paperclippool.xyz/'
+                ? 'https://ark.paperclip-xbt.xyz' : defaults.arkServer;
             }
           } catch {}
         }
         setupDefaultsLoaded = true;
       }
       const installed = await api('wallet/platform-node').catch(() => ({available: false}));
-      $('setup-installed').disabled = !installed.available;
-      $('setup-backend').value = installed.available ? 'installed' : 'manual';
+      setupLocalOptions(installed);
       setupBackend();$('setup').hidden = false;
-      status('Choose your XBT backend and ASP to create a wallet.');
+      status('');
       return;
     }
     await connectWallet();
@@ -158,9 +172,41 @@ function endpoint(id, protocols) {
   }
   return value;
 }
+const localSources = new Map();
+function setupLocalOptions(installed) {
+  const select = $('setup-backend');
+  select.querySelectorAll('[data-local-source]').forEach(option => option.remove());
+  localSources.clear();
+  const labels = {
+    fulcrum:'Fulcrum', 'fulcrum-pruned':'Fulcrum Pruned', electrs:'Electrs', 'electrs-pruned':'Electrs Pruned',
+    'paulscode-fulcrum-pruned':'PaulsCode Fulcrum Pruned', 'paulscode-electrs-pruned':'PaulsCode Electrs Pruned',
+    'kilombino-electrs-pruned':'Kilombino Electrs Pruned'
+  };
+  for (const [id, label] of Object.entries(labels)) {
+    const umbrel = /^(paulscode|kilombino)-/.test(id);
+    const url = 'tcp://' + id + (umbrel ? '_server_1' : '.startos') + ':50001';
+    if (installed.indexers?.[id] !== url) continue;
+    const option = new Option(label + (umbrel ? ' \u00b7 Umbrel' : ' \u00b7 StartOS'), id);
+    option.dataset.localSource = '';
+    select.add(option, select.querySelector('[value=manual]'));
+    localSources.set(id, url);
+  }
+  $('setup-installed').disabled = installed.available !== true;
+  select.value = localSources.has(installed.preferred) ? installed.preferred : installed.available ? 'installed' : 'manual';
+}
+async function verifyLocalSource(id) {
+  if (!localSources.has(id)) return;
+  status('Checking the selected indexer on XBT mainnet\u2026');
+  const result = await api('wallet/platform-node?check=' + encodeURIComponent(id)).catch(() => null);
+  if (!result?.ready) throw new Error('Could not verify this XBT indexer. Check that it is running, synced and using BLAKE2b. No wallet was created.');
+  status('');
+}
 function setupChainSource() {
   const backend = $('setup-backend').value;
   if (backend === 'installed') return 'platform';
+  if (localSources.has(backend)) {
+    return {electrum: {url:localSources.get(backend), certificate_sha256:null, use_tor:false}};
+  }
   if (backend === 'electrum') {
     const url = new URL($('setup-electrum').value.trim());
     if (!['ssl:', 'tcp:'].includes(url.protocol) || !url.hostname || !Number(url.port) ||
@@ -180,6 +226,7 @@ function setupChainSource() {
 function setupBackend() {
   const manual = $('setup-backend').value === 'manual';
   const electrum = $('setup-backend').value === 'electrum';
+  $('setup-local-help').hidden = !localSources.has($('setup-backend').value);
   $('setup-electrum-fields').hidden = !electrum;
   $('setup-electrum-fields').disabled = !electrum;
   $('setup-network').disabled = !manual && !electrum;
@@ -243,6 +290,8 @@ $('create-wallet').onsubmit = event => { event.preventDefault(); run(event.submi
     network: selected, ark_server: endpoint('setup-asp', ['http:', 'https:']),
     chain_source: setupChainSource(), force: false, seed_generation: setupGeneration()
   };
+  await verifyLocalSource($('setup-backend').value);
+  if (token !== setupSession || setupRevision !== revision || $('setup').hidden) throw new Error('Setup changed. Review it again.');
   const options = await api('wallet/creation-options');
   if (options?.version !== 1 || options.dice_derivation !== 'paperclip-dice-v1' ||
       !Array.isArray(options.methods) || !Array.isArray(options.words) ||
@@ -269,6 +318,7 @@ $('lock').onclick = () => { token = ''; network = null; $('network').textContent
 $('reload').onclick = event => run(event.target, async () => {
   const context = walletContext();
   const complete = await update();
+  if (token && currentWallet(context) && !PaperclipAccounts.selectedId) PaperclipLedger.load();
   if (token && currentWallet(context)) status(complete ? 'Balances updated.' : 'Some wallet data is unavailable. Check connections and retry.');
 });
 $('receive').onclick = event => run(event.target, async () => { const receiveSession = token; const result = await api('wallet/addresses/next', {}); if (!token || token !== receiveSession || $('wallet').hidden) return; $('address').textContent = result.address; PaperclipReceive.show('address', result.address, 'Receive on Ark'); status('New Ark receive address.'); });
@@ -293,14 +343,16 @@ $('send').addEventListener('submit', event => { event.preventDefault(); run(even
       amount<=0 || (!maximum&&amount!==entered) || (maximum&&quote.send_max!==true) || quote.total_debit_sat !== amount + quote.recovery_reserve_sat + quote.service_fee_sat) {
     throw new Error('Invalid cost estimate. No payment was sent.');
   }
-  const review = (maximum?'Send Max\n':'')+'Recipient receives: ' + amount.toLocaleString() + ' sats\n' +
-    'Recovery reserve: ' + quote.recovery_reserve_sat.toLocaleString() + ' sats\n' +
-    'Service fee: ' + quote.service_fee_sat.toLocaleString() + ' sats\n' +
-    'Total balance reduction: ' + quote.total_debit_sat.toLocaleString() + ' sats\n' +
-    'Estimated remaining balance: ' + quote.remaining_spendable_sat.toLocaleString() + ' sats';
-  $('ark-estimate-values').textContent = review;
+  const costs = [['Recovery reserve', satText(quote.recovery_reserve_sat)],
+    ['Service fee', satText(quote.service_fee_sat)], ['Estimated remaining balance', satText(quote.remaining_spendable_sat)],
+    ['Total balance reduction', satText(quote.total_debit_sat)]];
+  $('ark-estimate-values').textContent = [['Recipient receives', satText(amount)], ...costs].map(parts => parts.join(': ')).join('\n');
   $('ark-estimate').hidden = false;
-  if (!await PaperclipReview.ask(review + '\n\nRecovery allocations are not separately refundable. They are not miner fees unless recovery transactions confirm. Refresh does not refund prior allocations.\n\nSend to:\n' + destination + '?')) {
+  if (!await PaperclipReview.payment({
+    title:'Review Ark transfer', route:paymentRoute('Ark', maximum), amount:satText(amount), costs,
+    references:[['Ark address', destination]],
+    notice:'Recovery allocations are not separately refundable. They are not miner fees unless recovery transactions confirm. Refresh does not refund prior allocations.'
+  })) {
     status('Estimate ready. No payment was sent.'); return;
   }
   if (!unchanged()) throw new Error('Payment details changed. Review again.');
@@ -474,6 +526,10 @@ $('transaction-result-activity').onclick = () => {
   $('transaction-result').close(); PaperclipNavigation.show('activity'); $('history-load').click();
 };
 
+function satText(value) { return value.toLocaleString() + ' sats'; }
+function paymentRoute(source, maximum = false) {
+  return source + ' \u00b7 ' + (network === 'bitcoin' ? 'XBT mainnet' : 'XBT regtest') + (maximum ? ' \u00b7 Send Max' : '');
+}
 function sats(id, optional = false) {
   const value = $(id).value.trim();
   if (optional && value === '') return null;
@@ -493,8 +549,11 @@ $('chain-send').onsubmit = event => { event.preventDefault(); run(event.submitte
   const amount=quote.amount_sat;
   if (quote.destination !== destination || !Number.isSafeInteger(amount) || amount<=0 || (!maximum&&amount!==entered) || (maximum&&quote.send_max!==true) || !/^[0-9a-f]{64}$/.test(quote.request_id) ||
       !Number.isSafeInteger(quote.fee_sat) || quote.fee_sat < 0 || !Number.isSafeInteger(quote.total_sat) || quote.total_sat !== amount + quote.fee_sat) throw new Error('Could not verify the complete payment cost. No payment was sent.');
-  if (!await PaperclipReview.ask((maximum?'Send Max \u00b7 ':'Send ') + amount.toLocaleString() + ' sats on ' + network + ' to:\n' + destination +
-      '\n\nNetwork fee: ' + quote.fee_sat.toLocaleString() + ' sats\nTotal debit: ' + quote.total_sat.toLocaleString() + ' sats')) return;
+  if (!await PaperclipReview.payment({
+    title:'Review on-chain payment', route:paymentRoute('On-chain', maximum), amount:satText(amount),
+    costs:[['Network fee', satText(quote.fee_sat)], ['Total debit', satText(quote.total_sat)]],
+    references:[['Recipient address', destination]], notice:'Check the entire address before confirming.'
+  })) return;
   if (!unchanged()) throw new Error('Payment changed. Review again.');
   const result = await mutate('onchain/send/commit', {request_id: quote.request_id, total_sat: quote.total_sat});
   if (!currentWallet(context)) return;
@@ -514,9 +573,13 @@ $('ln-pay').onsubmit = event => { event.preventDefault(); run(event.submitter, a
   if (!lightningDebitLimit) throw new Error('Update the wallet server before sending Lightning payments. It must support the approved payment limit.');
   const quote = await api('fees/lightning/review', {destination, amount_sat: amount});
   if (![quote.gross_amount_sat, quote.fee_sat, quote.net_amount_sat].every(Number.isSafeInteger) || quote.net_amount_sat <= 0 || (amount !== null && quote.net_amount_sat !== amount) || quote.fee_sat < 0 || quote.gross_amount_sat !== quote.net_amount_sat + quote.fee_sat) throw new Error('Invalid Lightning estimate. No payment was sent.');
-  const costs = 'Maximum total: ' + quote.gross_amount_sat.toLocaleString() + ' sats\nIncludes ' + quote.fee_sat.toLocaleString() + ' sats in service fees and recovery reserves.\nIf the cost increases, you will need to review it again.';
   if (!unchanged() || !token || token !== paymentSession || $('wallet').hidden || destination !== $('ln-destination').value.trim() || amount !== sats('ln-amount', true)) throw new Error('Payment details changed. Review them again. No payment was sent.');
-  if (!await PaperclipReview.ask('Pay ' + (quote.net_amount_sat.toLocaleString() + ' sats') + ' from Ark on ' + network + '?\n' + destination + '\n\n' + costs + '\nFailed payments may also consume refund reserves.')) return;
+  if (!await PaperclipReview.payment({
+    title:'Review Lightning payment', route:paymentRoute('Ark Lightning'), amount:satText(quote.net_amount_sat),
+    costs:[['Service fees and recovery reserves', satText(quote.fee_sat)], ['Maximum total', satText(quote.gross_amount_sat)]],
+    references:[['Payment request', destination]],
+    notice:'If the cost increases, you will need to review it again. Failed payments may also consume refund reserves.'
+  })) return;
   if (!unchanged() || !token || token !== paymentSession || destination !== $('ln-destination').value.trim() || amount !== sats('ln-amount', true)) throw new Error('Payment details changed. Review again.');
   const result = await mutate('lightning/pay', {destination, amount_sat: quote.net_amount_sat, max_total_sat: quote.gross_amount_sat, comment: null});
   if (!unchanged() || !token || token !== paymentSession || $('wallet').hidden) return;
@@ -589,7 +652,7 @@ $('history-load').onclick = event => run(event.target, async () => {
   const [ark, onchain, receives] = results.map(result => result.status === 'fulfilled' ? result.value : null);
   $('history').textContent = JSON.stringify({ark, onchain, lightning_receives: receives}, null, 2);
   const complete = renderActivity(ark, onchain);
-  if (document.querySelector?.('[data-screen="activity"]')?.hidden !== true) status(!complete || results.some(result => result.status === 'rejected') ? 'Some activity is unavailable. This does not mean a payment failed.' : 'Activity updated.');
+  if (document.querySelector?.('[data-screen="activity"]')?.hidden !== true) status(!complete || results.some(result => result.status === 'rejected') ? 'Some activity is unavailable. This does not mean a payment failed.' : '');
 });
 const lockSession = $('lock').onclick;
 $('lock').onclick = () => {
@@ -626,12 +689,13 @@ $('board').onsubmit = event => { event.preventDefault(); run(event.submitter, as
       quote.reserve_sat !== quote.recovery_anchor_sat + quote.recovery_miner_fee_sat || quote.recovery_anchor_sat < quote.boarding_fee_sat) {
     throw new Error('Could not verify the complete boarding cost. Nothing was submitted.');
   }
-  if (!await PaperclipReview.ask('Move on-chain XBT into Ark on ' + network + '?\n\n' +
-      'Available in Ark after confirmation: ' + quote.net_sat.toLocaleString() + ' sats\n' +
-      'Recovery reserve: ' + quote.reserve_sat.toLocaleString() + ' sats\n' +
-      'Boarding fee included in reserve: ' + quote.boarding_fee_sat.toLocaleString() + ' sats\n' +
-      'Network fee: ' + quote.network_fee_sat.toLocaleString() + ' sats\n' +
-      'Total debit: ' + quote.total_sat.toLocaleString() + ' sats\n\nKeep a complete backup. Boarding needs confirmations before the Ark funds become spendable.')) return;
+  if (!await PaperclipReview.payment({
+    title:'Review move to Ark', route:paymentRoute('On-chain \u2192 Ark'), amount:satText(quote.net_sat),
+    label:'Available in Ark after confirmation',
+    costs:[['Recovery reserve',satText(quote.reserve_sat)], ['Boarding fee included in reserve',satText(quote.boarding_fee_sat)],
+      ['Network fee',satText(quote.network_fee_sat)], ['Total debit',satText(quote.total_sat)]],
+    notice:'Keep a complete backup. Boarding needs confirmations before the Ark funds become spendable.'
+  })) return;
   if (!unchanged()) throw new Error('Wallet or boarding amount changed. Review again.');
   const result = await mutate('boards/commit', {request_id: quote.request_id, amount_sat: amount, total_sat: quote.total_sat});
   if (!currentWallet(context)) return;
@@ -704,7 +768,7 @@ let refreshing = false;
 setInterval(async () => {
   if (!token || !network || $('wallet').hidden || document.hidden || refreshing || Date.now() < nextAutomaticUpdate) return;
   refreshing = true;
-  try { const complete = await update(); if (token && !$('wallet').hidden) $('refresh-state').textContent = complete ? 'Updated ' + new Date().toLocaleTimeString() : 'Some data unavailable'; }
+  try { await update(); }
   catch { $('refresh-state').textContent = 'Update unavailable \u00b7 retry with Update'; }
   finally { refreshing = false; }
 }, 30000);
@@ -853,3 +917,8 @@ $('offer-disable').onclick = event => run(event.target, async () => {
   if (!token || token !== session || $('wallet').hidden) return;
   PaperclipReceive.clear(); showOffer(null); status('Offer disabled. Existing payments remain tracked.');
 });
+
+function rewardBalance(amount) {
+  return Number.isSafeInteger(amount) && amount > 0
+    ? amount.toLocaleString() + ' sats in immature mining rewards \u00b7 Locked until coinbase maturity' : '';
+}

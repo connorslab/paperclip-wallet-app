@@ -2,7 +2,7 @@
 (() => {
   let hotProfiles=[], hotId='', profilesSupported=false, registering=null;
   let accounts=[], selected=null, generation=0, busy=false, pending=null, signed=null, history=[], lastRelay=null, paired=null, renaming=null, removing=null;
-  let collector=new PaperclipSigningQR.Collector(), qrFrames=[], frame=0, paused=false, stream=null, scanning=false, scanPublic=false, cameraGeneration=0;
+  let collector=new PaperclipSigningQR.Collector(), qrFrames=[], frame=0, paused=false, stream=null, scanning=false, cameraGeneration=0;
   const dialog=$('qr-scanner'), video=$('scanner-video'), canvas=document.createElement('canvas'), context=canvas.getContext('2d',{willReadFrequently:true});
   const sats=value=>Number.isSafeInteger(value)?value.toLocaleString()+' sats':'Unavailable';
   function controls() {
@@ -33,7 +33,7 @@
     catch(error){if(ticket===generation&&token===session)$(output).textContent=error.message;}
     finally{busy=false;controls();}
   }
-  function stopCamera() {cameraGeneration++;scanning=false;if(stream)stream.getTracks().forEach(track=>track.stop());stream=null;video.srcObject=null;if(dialog.open)dialog.close();}
+  function stopCamera() {cameraGeneration++;scanning=false;if(stream)stream.getTracks().forEach(track=>track.stop());stream=null;video.srcObject=null;canvas.width=0;$('payment-image').onchange=null;$('scanner-reset').onclick=null;if(dialog.open)dialog.close();}
   function clearSigning() {
     pending=null;signed=null;qrFrames=[];frame=0;collector=new PaperclipSigningQR.Collector();
     $('signing-qr').replaceChildren();$('signed-text').value='';$('signing-review').textContent='';$('signing-status').textContent='';$('signing-progress').textContent='';
@@ -45,13 +45,19 @@
     clearSigning();
   }
   function clearWalletView() {
+    PaperclipLedger.clear();
+    $('refresh-state').textContent='';
+    $('chain-immature').textContent=$('cold-immature').textContent=$('pending-balance').textContent=$('payment-balance').textContent='';
+    $('chain-unit').hidden=$('ark-unit').hidden=true;
+    $('chain-meta').hidden=true;
+    $('ark-balance').textContent=$('chain-balance').textContent='Loading…';
     resetWalletControls();PaperclipActivity.reset();PaperclipReview.cancel();PaperclipReceive.clear();$('transaction-result').close();$('wallet-rename').close();renaming=null;$('wallet-rename-form').reset();
     $('wallet-remove').close();removing=null;$('wallet-remove-form').reset();
     for(const id of ['pending-boards','cold-address','cold-relay','cold-history','cold-history-status','activity-list','history','ln-result','ln-invoice','ln-offer-output','address','deposit-address']) $(id)?.replaceChildren();
     for(const id of ['destination','amount','ln-destination','ln-amount','chain-destination','chain-amount','ln-identifier']) if($(id))$(id).value='';
     $('chain-max').checked=false;$('chain-max').onchange();
     $('ark-max').checked=false;$('ark-max').onchange();
-    $('cold-balance').textContent='Loading…';$('cold-pending').textContent='Loading…';history=[];lastRelay=null;
+    $('cold-immature').textContent='';$('cold-balance').textContent='Loading…';$('cold-pending').textContent='Loading…';history=[];lastRelay=null;
   }
   async function choose(id) {
     if(busy||walletMutations>0)return;
@@ -115,14 +121,14 @@
     document.body.classList.toggle('qr-account-active',!!selected);
   }
   function renderAccounts() {
-    const select=$('wallet-select');select.replaceChildren(new Option('Main wallet · Ark & on-chain',''));
+    const select=$('wallet-select');select.replaceChildren(new Option('Main wallet',''));
     for(const profile of hotProfiles)select.add(new Option(profile.label+' · Hot wallet','hot:'+profile.id));
     for(const account of accounts)select.add(new Option(account.label+(account.kind==='watch'?' · Watch-only':' · QR wallet'),account.id));select.value=selected?.id||(hotId?'hot:'+hotId:'');
     const rows=$('paired-wallets');rows.replaceChildren();
     for(const account of [{id:'',label:'Main wallet',kind:'hot'},...hotProfiles.map(p=>({...p,id:'hot:'+p.id,kind:'hot'})),...accounts]) {
       const button=document.createElement('button');button.className='menu-row secondary';button.type='button';
       const title=document.createElement('strong'),detail=document.createElement('small'),copy=document.createElement('span');title.textContent=account.label;
-      detail.textContent=account.kind==='hot'?'Ark, Lightning & on-chain':account.kind==='watch'?'Watch-only · View and receive':'QR Signer · Public account only';copy.append(title,detail);button.append(copy);
+      detail.textContent=account.kind==='hot'?'On-chain, Lightning and experimental Ark':account.kind==='watch'?'Watch-only · View and receive':'QR Signer · Public account only';copy.append(title,detail);button.append(copy);
       button.setAttribute('aria-pressed',String((selected?.id||(hotId?'hot:'+hotId:''))===account.id));button.onclick=()=>void choose(account.id);
       const card=document.createElement('div');card.className='wallet-choice';card.append(button);
       if(account.id){
@@ -176,12 +182,25 @@
   };
   async function refresh() {
     if(!selected)return false;const ticket=generation;
-    const result=await call('refresh');if(ticket!==generation||!selected)return false;
-    for(const key of ['confirmed_sat','pending_sat'])if(!Number.isSafeInteger(result[key])||result[key]<0)throw new Error('The QR wallet returned an invalid balance.');
+    let result;
+    try {
+      result = await call('refresh');
+      if(ticket!==generation||!selected)return false;
+      for(const key of ['confirmed_sat','pending_sat'])if(!Number.isSafeInteger(result[key])||result[key]<0)throw new Error('The QR wallet returned an invalid balance.');
+    } catch(error) {
+      if(ticket!==generation||!selected)return false;
+      $('cold-immature').textContent='';$('cold-balance').textContent=$('cold-pending').textContent='Unavailable';
+      PaperclipLedger.setPublicHistory(undefined);
+      showUpdateTime(false);
+      throw error;
+    }
+    $('cold-immature').textContent=rewardBalance(result.immature_sat);
     $('cold-balance').textContent=result.confirmed_sat.toLocaleString();$('cold-pending').textContent=result.pending_sat.toLocaleString();
     lastRelay=result.last_broadcast;history=result.transactions;
     $('cold-relay').textContent=lastRelay?.state==='pending_broadcast'?'Broadcast outcome is uncertain. Check transaction '+lastRelay.txid+' before another payment.':lastRelay?.state==='submitted'?'Transaction submitted. Waiting for confirmation.':'';
     PaperclipActivity.renderQR(history,$('cold-history'));
+    PaperclipLedger.setPublicHistory(history);
+    showUpdateTime(true);
     nextAutomaticUpdate=Date.now()+30000;return true;
   }
   function showFrame() {
@@ -238,7 +257,11 @@
       result.total_sat!==result.amount_sat+result.fee_sat)throw new Error('Invalid signing review. Refresh and try again.');
     if(boarding&&(![result.net_sat,result.reserve_sat,result.recovery_anchor_sat,result.recovery_miner_fee_sat].every(Number.isSafeInteger)||result.net_sat<=0||result.reserve_sat<0||result.recovery_anchor_sat<0||result.recovery_miner_fee_sat<0||result.net_sat+result.reserve_sat!==result.amount_sat||result.recovery_anchor_sat+result.recovery_miner_fee_sat!==result.reserve_sat))throw new Error('Invalid Ark recovery review. No signing request was approved.');
     const summary=boarding?'From: '+selected.label+'\nTo: '+(hotProfiles.find(p=>p.id===hotId)?.label||'Main wallet')+' · Ark\n\nFunding address: '+result.destination+'\nBoard amount: '+sats(result.amount_sat)+'\nNetwork fee: '+sats(result.fee_sat)+'\nRecovery reserve: '+sats(result.reserve_sat)+'\nNet Ark amount: '+sats(result.net_sat)+'\nTotal debit: '+sats(result.total_sat)+'\n\nThe receiving hot wallet will control these Ark funds. Back it up before continuing.':selected.label+(maximum?' \u00b7 Send Max':'')+'\n\nRecipient: '+result.destination+'\nAmount: '+sats(result.amount_sat)+'\nNetwork fee: '+sats(result.fee_sat)+'\nTotal debit: '+sats(result.total_sat);
-    if(!await (boarding?PaperclipReview.boarding(result,selected.label,hotProfiles.find(p=>p.id===hotId)?.label||'Main wallet'):PaperclipReview.ask(summary+'\n\nCreate the QR request for your signer?'))){if(currentWallet(context)&&token)await call('cancel');return;}
+    if(!await (boarding?PaperclipReview.boarding(result,selected.label,hotProfiles.find(p=>p.id===hotId)?.label||'Main wallet'):PaperclipReview.payment({
+      title:'Review signing request', route:paymentRoute(selected.label,maximum), amount:sats(result.amount_sat),
+      costs:[['Network fee',sats(result.fee_sat)],['Total debit',sats(result.total_sat)]],
+      references:[['Recipient address',destination]], notice:'Next, scan the request with your signer. You will review the signed transaction before broadcast.'
+    }))){if(currentWallet(context)&&token)await call('cancel');return;}
     if(!unchanged())throw new Error('Payment changed. Review again.');
     pending=result;signed=null;collector=new PaperclipSigningQR.Collector();qrFrames=PaperclipSigningQR.frames(PaperclipSigningQR.binary(result.psbt));frame=0;
     paused=matchMedia('(prefers-reduced-motion: reduce)').matches;$('signing-pause').textContent=paused?'Play QR':'Pause QR';$('signing-review').textContent=summary;showFrame();
@@ -263,11 +286,42 @@
     if(response.verified!==true||response.fee_sat!==input.pending.fee_sat||input.pending.kind==='ark_board'&&(response.kind!=='ark_board'||response.txid!==input.pending.request_id))throw new Error('Signature verification did not match this review.');
     signed=response;$('signing-progress').textContent='Signature verified. Review once more before broadcast.';controls();
   }
-  async function scan(isPublic) {
-    if(busy)return;if(!isPublic&&!pending)return;collector=new PaperclipSigningQR.Collector();scanPublic=isPublic;
-    $('scanner-title').textContent=isPublic?'Scan public account':'Scan signed response';$('scanner-progress').textContent='Point the camera at the QR code.';dialog.showModal();
+  async function decodeImage(file, current) {
+    if(file.size>10*1024*1024)throw new Error('File is too large.');
+    const image=await createImageBitmap(file);
+    try {
+      if(!current())return;
+      if(image.width*image.height>16000000)throw new Error('QR image is too large.');
+      canvas.width=image.width;canvas.height=image.height;context.drawImage(image,0,0);
+      const pixels=context.getImageData(0,0,canvas.width,canvas.height);
+      const qr=PaperclipQRVendor.jsQR(pixels.data,pixels.width,pixels.height);
+      if(!qr)throw new Error('No QR code found in this image.');
+      return qr.data;
+    } finally {image.close();}
+  }
+  async function scan(isPublic,onPayment) {
+    if(busy||(!onPayment&&!isPublic&&!pending))return;
+    if(!onPayment)collector=new PaperclipSigningQR.Collector();
+    $('scanner-title').textContent=onPayment?'Scan payment request':isPublic?'Scan public account':'Scan signed response';
+    $('scanner-progress').textContent=onPayment?'Scan to fill the payment details. Review before sending.':'Point the camera at the QR code.';
+    $('payment-image-label').hidden=!onPayment;
+    dialog.showModal();
     const ticket=generation,camera=++cameraGeneration;
     const active=()=>ticket===generation&&camera===cameraGeneration&&dialog.open;
+    $('scanner-reset').onclick=()=>{
+      if(!active())return;
+      stopCamera();
+      void scan(isPublic,onPayment);
+    };
+    if(onPayment)$('payment-image').onchange=async event=>{
+      const file=event.target.files[0];
+      event.target.value='';
+      if(!file||!active())return;
+      try {
+        const text=await decodeImage(file,active);
+        if(active()){onPayment(text);stopCamera();}
+      }catch(error){if(active())$('scanner-progress').textContent=error.message;}
+    };
     try{
       if(!navigator.mediaDevices?.getUserMedia)throw new Error('Camera access needs HTTPS or a trusted local origin. Use a QR image or PSBT file instead.');
       const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}},audio:false});
@@ -277,7 +331,9 @@
         if(video.readyState>=2){
           canvas.width=Math.min(video.videoWidth,1280);canvas.height=Math.round(video.videoHeight*canvas.width/video.videoWidth);context.drawImage(video,0,0,canvas.width,canvas.height);
           const pixels=context.getImageData(0,0,canvas.width,canvas.height),qr=PaperclipQRVendor.jsQR(pixels.data,pixels.width,pixels.height);
-          if(qr)try{await acceptFrame(qr.data,isPublic);}catch(error){
+          if(qr)try{
+            if(onPayment){onPayment(qr.data);stopCamera();return;}
+            await acceptFrame(qr.data,isPublic);}catch(error){
             if(active())throw error;
             // A complete QR closes the camera before server verification.
             // Keep a current verification failure visible on the signing form.
@@ -286,7 +342,7 @@
         }
         await new Promise(resolve=>setTimeout(resolve,125));
       }
-    }catch(error){if(!active())return;$('scanner-progress').textContent=error.message;scanning=false;if(stream)stream.getTracks().forEach(track=>track.stop());stream=null;video.srcObject=null;}
+    }catch(error){if(!active())return;$('scanner-progress').textContent=onPayment && !scanning?'Camera unavailable. Allow camera access over HTTPS or choose a QR image.':error.message;scanning=false;if(stream)stream.getTracks().forEach(track=>track.stop());stream=null;video.srcObject=null;}
   }
   async function readFile(file,isPublic) {
     if(!file)return;if(file.size>10*1024*1024)throw new Error('File is too large.');
@@ -294,15 +350,8 @@
     let text;
     try {
       if(file.type.startsWith('image/')) {
-        const image=await createImageBitmap(file);
-        try {
-          if(!currentSigning(input))return;
-          if(image.width*image.height>16000000)throw new Error('QR image is too large.');
-          canvas.width=image.width;canvas.height=image.height;context.drawImage(image,0,0);
-          const pixels=context.getImageData(0,0,canvas.width,canvas.height),qr=PaperclipQRVendor.jsQR(pixels.data,pixels.width,pixels.height);
-          if(!qr)throw new Error('No QR code found in this image.');
-          text=qr.data;
-        } finally {image.close();}
+        text=await decodeImage(file,()=>currentSigning(input));
+        if(!text)return;
       } else {
         if(file.size>PaperclipSigningQR.MAX*2)throw new Error('Response is too large.');
         const bytes=new Uint8Array(await file.arrayBuffer());
@@ -315,8 +364,8 @@
   for(const [id,isPublic] of [['pair-file',true],['signed-file',false]])$(id).onchange=event=>{const file=event.target.files[0];event.target.value='';void work(isPublic?'wallet-account-status':'signing-status',()=>readFile(file,isPublic));};
   $('pair-scan').onclick=()=>void scan(true);$('signed-scan').onclick=()=>void scan(false);
   $('signed-paste').onclick=()=>void work('signing-status',()=>acceptFrame($('signed-text').value,false));
-  $('scanner-reset').onclick=()=>{collector=new PaperclipSigningQR.Collector();$('scanner-progress').textContent='Scan one complete response.';if(!scanning){stopCamera();void scan(scanPublic);}};
-  $('scanner-close').onclick=stopCamera;dialog.addEventListener('cancel',stopCamera);dialog.addEventListener('close',stopCamera);
+  $('scanner-close').onclick=stopCamera;dialog.addEventListener('cancel',stopCamera);dialog.addEventListener('close',()=>{if(!dialog.open)stopCamera();});
+  window.addEventListener('pagehide',stopCamera);
   $('signing-cancel').onclick=cancelRequest;
   $('signing-download').onclick=()=>{if(!pending)return;const url=URL.createObjectURL(new Blob([PaperclipSigningQR.binary(pending.psbt)],{type:'application/octet-stream'}));const a=document.createElement('a');a.href=url;a.download='paperclip-unsigned.psbt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
   $('cold-ark-recovery').onclick=()=>void work('cold-relay',async()=>{await selectAccount('');PaperclipNavigation.show('recovery');});
@@ -336,5 +385,5 @@
     if($('wallet').hidden){generation++;selected=null;accounts=[];cancelRequest();clearWalletView();$('pair-form').reset();$('pair-confirmation').hidden=true;$('wallet-account-status').textContent='';document.body.classList.remove('qr-account-active');renderAccounts();}
     else void load().catch(()=>{$('wallet-account-status').textContent='Could not load QR wallets. Open Manage wallets to retry.';});
   }).observe($('wallet'),{attributes:true,attributeFilter:['hidden']});
-  window.PaperclipAccounts={get hotProfiles(){return hotProfiles.map(p=>({...p}));},get hotProfileId(){return hotId;},restoreHot,get selectedId(){return selected?.id||'';},get generation(){return generation;},restore,refresh,busyChanged:controls};
+  window.PaperclipAccounts={scanPayment:callback=>void scan(false,callback),get hotProfiles(){return hotProfiles.map(p=>({...p}));},get hotProfileId(){return hotId;},restoreHot,get selectedId(){return selected?.id||'';},get generation(){return generation;},restore,refresh,busyChanged:controls};
 })();

@@ -24,6 +24,8 @@ internal object NativeBridge {
 /** UI state prepared before a wallet selection commits. Never includes wallet keys. */
 class WalletSelection internal constructor(
 	val balance: Long,
+	val confirmed: Long,
+	val immature: Long,
 	val network: String,
 	val connection: Connection,
 	val pending: JSONObject?,
@@ -192,7 +194,7 @@ class WalletEngine private constructor(context: Context) {
 		val pending = pendingFor(id)
 		val settings = connectionFor(target)
 		val network = target.getString("network")
-		fun snapshot(overview: JSONObject) = WalletSelection(overview.getLong("total_sat"), network, settings, recoveredPending(pending))
+		fun snapshot(overview: JSONObject) = WalletSelection(overview.getLong("total_sat"), overview.optLong("confirmed_sat"), overview.optLong("immature_sat"), network, settings, recoveredPending(pending))
 		if (previous?.getString("id") == id && opened) return@serial snapshot(invoke("overview_onchain"))
 		val reopenPrevious = opened
 		if (opened) invoke("close")

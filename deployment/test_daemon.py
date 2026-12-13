@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory(prefix='paperclip-platform-') as temporary:
     token = base64.urlsafe_b64encode(b'\0' + bytes.fromhex(secret)).decode()
     env = dict(os.environ, BARKD_DATADIR=str(data), BARKD_BIND_HOST='127.0.0.1',
                BARKD_BIND_PORT=str(port), APP_PASSWORD=secret,
+               PAPERCLIP_UMBREL_INDEXERS='paulscode-fulcrum-pruned,unknown',
                BARKD_UI_DEFAULT_ARK_SERVER='https://operator.example')
     url = f'http://127.0.0.1:{port}'
 
@@ -54,6 +55,14 @@ with tempfile.TemporaryDirectory(prefix='paperclip-platform-') as temporary:
             try:
                 request('/api/v1/wallet', authenticated=False)
                 raise AssertionError('Unauthenticated wallet API was accessible')
+            except HTTPError as error:
+                assert error.code == 401, error.code
+            options = json.loads(request('/api/v1/wallet/platform-node'))
+            assert options['indexers'] == {'paulscode-fulcrum-pruned': 'tcp://paulscode-fulcrum-pruned_server_1:50001'}
+            assert json.loads(request('/api/v1/wallet/platform-node?check=unknown')) == {'ready': False}
+            try:
+                request('/api/v1/wallet/platform-node', authenticated=False)
+                raise AssertionError('Local node settings were accessible before unlock')
             except HTTPError as error:
                 assert error.code == 401, error.code
             assert b'id="create-wallet"' in request('/', authenticated=False)

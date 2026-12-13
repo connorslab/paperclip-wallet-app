@@ -41,7 +41,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'image/svg+xml'});
    });
    async function entry(){await page.locator('.view-nav [data-view=lightning]').click();await page.locator('[data-screen=lightning] [data-view=bridge-send]').click();await page.locator('#bridge-pay-create').waitFor({state:'visible'});}
-   async function create(){await entry();await page.locator('#bridge-pay-invoice').fill(invoice);await page.locator('#bridge-pay-create button').click();await page.locator('#bridge-pay-approve').waitFor({state:'visible'});await page.locator('#bridge-pay-method').selectOption(method);}
+   async function create(){await entry();await page.locator('#bridge-pay-invoice').fill(invoice);await page.locator('#bridge-pay-create button:not(.scan-payment)').click();await page.locator('#bridge-pay-approve').waitFor({state:'visible'});await page.locator('#bridge-pay-method').selectOption(method);}
    const sends=()=>calls.filter(c=>['bridge/fund','bridge/fund-ark'].includes(c.name)).length;
    await page.clock.install();await page.goto('http://wallet.test/');await page.locator('#token').fill('fixture-token');await page.getByRole('button',{name:'Unlock wallet',exact:true}).click();await page.locator('#wallet').waitFor({state:'visible'});
    await create();assert.equal(sends(),0);assert.equal(await page.locator('[data-screen=bridge]').isVisible(),false);

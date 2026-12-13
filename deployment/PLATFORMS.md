@@ -31,6 +31,21 @@ supports fresh Jars wallets through its descriptor wallet RPC. Restoring an old
 wallet may require an archival node if Knots has already pruned blocks that
 the wallet needs to rescan.
 
+For an on-chain wallet using an Electrum index, choose **Node connection**
+during setup. StartOS offers Electrs and Fulcrum, including their pruned
+variants, through its Node connection action. On Umbrel, install
+[PaulsCode Fulcrum Pruned or Electrs Pruned](https://github.com/paulscode/umbrel-store)
+or [Kilombino Electrs Pruned](https://github.com/Kilombino/umbrel-store) before
+starting Paperclip. Choose the BLAKE2b provider in that app and wait for sync.
+Paperclip lists these local apps separately at startup. It checks the selected
+server on the private app network before creating the wallet. A listed app
+may be offline or following the wrong chain. Use manual Electrum setup for
+other servers, including Tor. No public port is required.
+
+Jars still needs a Knots wallet RPC connection. The Umbrel generator also
+accepts `--umbrel-node-app paulscode-knots-blake2b` to depend directly on
+the companion while another Bitcoin provider remains the default.
+
 Select **Use installed XBT node** to
 use it for the main wallet as well. An existing main wallet keeps its saved
 connection. Manual RPC setup remains available in wallet settings.

@@ -141,6 +141,10 @@ struct DashboardView: View {
                         Label(hideBalance ? "Pending on-chain: ••••" : "Pending on-chain: " + unit.display(pending), systemImage: "clock")
                             .font(.caption).foregroundStyle(PaperclipTheme.muted).privacySensitive()
                     }
+                    if let immature = store.onchainImmature, immature > 0 {
+                        Label(hideBalance ? "Immature mining rewards: ••••" : "Immature mining rewards: " + unit.display(immature), systemImage: "lock")
+                            .font(.caption).foregroundStyle(PaperclipTheme.orange).privacySensitive()
+                    }
                     (balanceTextSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))) {
                         if !store.isWatchOnly {
                             Button { Task { await store.pauseSync(); sending = true } } label: {
@@ -387,7 +391,10 @@ struct OnchainOverviewView: View {
                 USDValue(sats: store.onchain, mainnet: store.network == "xbt-mainnet")
                 LabeledContent("Confirmed", value: sats(confirmed))
                 LabeledContent("Unconfirmed", value: sats(unconfirmed))
-                if let immature, immature > 0 { LabeledContent("Immature mining rewards", value: sats(immature)) }
+                if let immature, immature > 0 {
+                    LabeledContent("Immature mining rewards", value: sats(immature))
+                    Text("Mining rewards are locked until coinbase maturity (CBM). See each reward below for the remaining blocks.").font(.caption)
+                }
                 Text("Unconfirmed includes pending incoming outputs and change. Amounts reflect the wallet's unspent outputs.").font(.caption)
                 Text(status).font(.caption).foregroundStyle(.secondary)
             }
@@ -429,7 +436,7 @@ struct OnchainOverviewView: View {
             store.applyOnchainOverview(result)
             transactions = (result["transactions"] as? [[String: Any]] ?? []).compactMap { row in
                 guard let txid = row["txid"] as? String, let amount = row["change_sat"] as? NSNumber else { return nil }
-                return ActivityItem(id: txid, title: "On-chain", status: row["confirmed"] as? Bool == true ? "Confirmed" : "Unconfirmed",
+                return ActivityItem(id: txid, title: "On-chain", status: miningRewardStatus(row) ?? (row["confirmed"] as? Bool == true ? "Confirmed" : "Unconfirmed"),
                     amountSat: amount.int64Value, detail: txid, date: ActivityItem.unixDate((row["timestamp"] as? NSNumber)?.doubleValue))
             }
             transactions = ActivityItem.newestFirst(transactions)

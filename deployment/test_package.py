@@ -14,6 +14,35 @@ spec.loader.exec_module(packaging)
 
 
 class PackageTest(unittest.TestCase):
+    def test_umbrel_optional_indexers_are_scoped_and_independent_of_knots(self):
+        image = 'example.invalid/paperclip:test@sha256:' + 'a' * 64
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / 'app-data' / 'paperclip-wallet'
+            packaging.package('umbrel', image, out, jam_image=image, umbrel_node_app='paulscode-knots-blake2b')
+            services = json.loads((out / 'docker-compose.yml').read_text())['services']
+            self.assertEqual(services['wallet']['environment']['PAPERCLIP_UMBREL_INDEXERS'], '${APP_PAPERCLIP_INDEXERS:-}')
+            self.assertEqual(services['jam-rpc']['environment']['NODE_BITCOIN_IP'], '${APP_KNOTS_BLAKE2B_NODE_IP:-}')
+            self.assertEqual(json.loads((out / 'umbrel-app.yml').read_text())['dependencies'], ['paulscode-knots-blake2b'])
+            def indexers(app='paperclip-wallet'):
+                env = dict(PATH=os.environ['PATH'], UMBREL_ROOT=str(root), EXPORTS_APP_DIR=str(out),
+                           EXPORTS_APP_ID='paperclip-wallet', app=app)
+                command = 'set -eu; source "$EXPORTS_APP_DIR/exports.sh"; printf %s "${APP_PAPERCLIP_INDEXERS-}"'
+                return subprocess.check_output(['bash', '-c', command], env=env).decode()
+            self.assertEqual(indexers(), '')
+            expected = ['paulscode-fulcrum-pruned', 'paulscode-electrs-pruned', 'kilombino-electrs-pruned']
+            for name in expected + ['electrs', 'unrelated-server']:
+                path = out.parent / name
+                path.mkdir()
+                (path / 'docker-compose.yml').touch()
+                (path / 'exports.sh').write_text('exit 1')
+            self.assertEqual(indexers(), ','.join(expected))
+            self.assertEqual(indexers('another-app'), '')
+            file = out.parent / expected[0] / 'docker-compose.yml'
+            file.unlink()
+            file.symlink_to(out / 'docker-compose.yml')
+            self.assertEqual(indexers(), ','.join(expected[1:]))
+
     def test_umbrel_exports_only_its_public_pairing_trust(self):
         image = 'example.invalid/paperclip:test@sha256:' + 'a' * 64
         fixture = Path(__file__).resolve().parents[1] / 'bark-rest/src/api/v1/joinblaket/fixtures/pairing-ca.pem'
@@ -133,6 +162,7 @@ class PackageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             for dependency, prefix, suffix in [('kilombino-bitcoin-knots', 'APP_KILOMBINO_KNOTS', 'NODE_IP'),
                                               ('blake2b-bitcoin-knots', 'APP_BLAKE2B', 'RPC_HOST'),
+                                              ('paulscode-knots-blake2b', 'APP_KNOTS_BLAKE2B', 'NODE_IP'),
                                               ('bitcoin', 'APP_BITCOIN', 'NODE_IP')]:
                 out = Path(directory) / dependency
                 packaging.package('umbrel', image, out, jam_image=image, umbrel_node_app=dependency)

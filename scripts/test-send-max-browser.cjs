@@ -28,6 +28,10 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    const submit=page.getByRole('button',{name:'Review on-chain payment',exact:true});
    await submit.click();await page.locator('#review-title').waitFor({state:'visible'});
    const text=await page.locator('.review-content').textContent();for(const term of ['Send Max','9,900','100','10,000'])assert(text.includes(term));
+   assert.equal(await page.locator('.send-reference code').textContent(),quote.destination);
+   assert.equal(await page.locator('.send-total strong').textContent(),'9,900 sats');
+   assert.equal(await page.locator('.send-breakdown dd').last().textContent(),'10,000 sats');
+   if(process.env.SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,'onchain-review-'+width+'.png'),animations:'disabled'});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
    await page.getByRole('button',{name:'Go back',exact:true}).click();assert(!calls.some(c=>c.name==='submissions'&&c.body));
    malformed=true;await submit.click();await page.getByText('Could not verify the complete payment cost. No payment was sent.',{exact:true}).waitFor();malformed=false;

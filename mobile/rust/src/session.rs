@@ -926,10 +926,7 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 			return Ok(json!({"account": if kind == "hot" { account_setting(dir, None)? } else { "public".into() }, "confirmed_sat": balance.confirmed.to_sat(),
 				"unconfirmed_sat": (balance.trusted_pending + balance.untrusted_pending).to_sat(),
 				"immature_sat": balance.immature.to_sat(), "total_sat": balance.total().to_sat(),
-				"transactions": chain.list_transaction_infos()?.iter().map(|tx| json!({
-					"txid": tx.txid.to_string(), "change_sat": tx.balance_change.to_sat(),
-					"confirmed": tx.confirmation.is_some(), "timestamp": tx.timestamp
-				})).collect::<Vec<_>>() }));
+				"transactions": onchain_history(&chain)? }));
 		}
 		if op == "addresses_onchain" {
 			let start = request["start"].as_u64().unwrap_or(0);
@@ -1092,10 +1089,7 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 				}}))
 			},
 			"activity" => Ok(json!({"movements": db.get_all_movements().await?,
-				"onchain": onchain.read().await.list_transaction_infos()?.iter().map(|tx| json!({
-					"txid": tx.txid.to_string(), "change_sat": tx.balance_change.to_sat(),
-					"confirmed": tx.confirmation.is_some(), "timestamp": tx.timestamp
-				})).collect::<Vec<_>>() })),
+				"onchain": onchain_history(&*onchain.read().await)? })),
 			"sync" | "sync_ark" => {
 				w.chain().invalidate_caches().await;
 				w.refresh_server().await.context("connecting to Ark server")?;
@@ -1207,7 +1201,7 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 				ensure!(current.fee.max(ark::exit_policy::paperclip_funding().anchor()).checked_add(ark::exit_policy::paperclip_funding().miner_fee()).context("reserve overflow")?.to_sat() == pending.reserve, "Ark boarding fee changed; review a new request");
 				let mut source = pending.funding.onchain.write().await;
 				source.sync(&pending.backend).await?;
-				let unspent: std::collections::HashSet<_> = source.list_unspent().iter().map(|u| u.outpoint).collect();
+				let unspent = source.mature_unspent_outpoints();
 				ensure!(signed.unsigned_tx.input.iter().all(|i| unspent.contains(&i.previous_output)), "A funding input was spent; review a new request");
 				// board_psbt persists the signed recovery path and durable action BEFORE broadcasting.
 				// Never send this funding transaction through the ordinary hardware broadcast operation.
@@ -1245,7 +1239,7 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 				ensure!(current.fee.max(ark::exit_policy::paperclip_funding().anchor()).checked_add(ark::exit_policy::paperclip_funding().miner_fee()).context("reserve overflow")?.to_sat() == reserve, "board fee changed");
 				let signed = {
 					let mut wallet = onchain.write().await;
-					let unspent: std::collections::HashSet<_> = wallet.list_unspent().iter().map(|u| u.outpoint).collect();
+					let unspent = wallet.mature_unspent_outpoints();
 					ensure!(psbt.unsigned_tx.input.iter().all(|i| unspent.contains(&i.previous_output)), "inputs changed; review again");
 					wallet.finish_psbt(psbt).await?
 				};
@@ -1366,7 +1360,7 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 				ensure!(text(&request, "txid")? == tx.compute_txid().to_string(), "transaction changed");
 				let mut chain = onchain.write().await;
 				chain.sync(w.chain()).await?;
-				let unspent: std::collections::HashSet<_> = chain.list_unspent().iter().map(|u| u.outpoint).collect();
+				let unspent = chain.mature_unspent_outpoints();
 				ensure!(tx.input.iter().all(|input| unspent.contains(&input.previous_output)), "An input is no longer unspent; synchronize and review your wallet");
 				// Persist before relay. An uncertain response never authorizes a new payment.
 				chain.register_tx(&tx).await?;
@@ -1412,7 +1406,7 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 			"send_onchain" => {
 				let (destination, amount, psbt, _) = onchain_quote.take().context("review a new on-chain quote")?;
 				let mut onchain = onchain.write().await;
-				let unspent: std::collections::HashSet<_> = onchain.list_unspent().iter().map(|u| u.outpoint).collect();
+				let unspent = onchain.mature_unspent_outpoints();
 				if !psbt.unsigned_tx.input.iter().all(|input| unspent.contains(&input.previous_output)) {
 					return Ok(json!({"state":"not_sent", "reason":"Inputs changed; review a new quote"}));
 				}
@@ -1556,4 +1550,12 @@ pub fn dispatch(state: &mut Option<Session>, request: Value, seed: [u8; 64]) -> 
 			_ => bail!("unknown operation"),
 		}
 	})
+}
+
+fn onchain_history(wallet: &OnchainWallet) -> anyhow::Result<Vec<Value>> {
+	Ok(wallet.list_transaction_infos()?.iter().map(|tx| json!({
+		"txid": tx.txid.to_string(), "change_sat": tx.balance_change.to_sat(),
+		"confirmed": tx.confirmation.is_some(), "timestamp": tx.timestamp,
+		"immature": tx.immature
+	})).collect())
 }

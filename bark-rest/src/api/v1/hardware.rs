@@ -64,7 +64,7 @@ struct Request {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Operation { Destination, Pair, Rename, Export, Remove, Address, Refresh, Prepare, Verify, Broadcast, Cancel, ArkPrepare, ArkVerify }
+enum Operation { Destination, Pair, Rename, Export, Remove, Address, Inventory, Refresh, Prepare, Verify, Broadcast, Cancel, ArkPrepare, ArkVerify }
 
 pub fn router() -> Router<Arc<ServerState>> {
 	Router::new().route("/accounts", get(accounts)).route("/request", post(request))
@@ -264,6 +264,7 @@ async fn request(State(state): State<Arc<ServerState>>, Json(request): Json<Requ
 			Operation::Destination | Operation::Pair | Operation::Rename | Operation::Export | Operation::Remove => unreachable!(),
 			Operation::Cancel => { accounts.pending.remove(&directory); Ok(json!({})) },
 			Operation::Address => Ok(json!({"address": wallet.address().await?.to_string()})),
+			Operation::Inventory => super::onchain::inventory(&wallet),
 			Operation::Refresh => {
 				tokio::time::timeout(Duration::from_secs(90), wallet.sync(main.chain())).await.context("Refresh timed out. Your selected QR wallet did not change")??;
 				let history = wallet.list_transaction_infos()?;
@@ -274,9 +275,9 @@ async fn request(State(state): State<Arc<ServerState>>, Json(request): Json<Requ
 					}
 				}
 				let balance = wallet.balance();
-				Ok(json!({"confirmed_sat": balance.confirmed.to_sat(), "pending_sat": balance.trusted_pending.to_sat() + balance.untrusted_pending.to_sat(),
+				Ok(json!({"confirmed_sat": balance.confirmed.to_sat(), "immature_sat": balance.immature.to_sat(), "pending_sat": balance.trusted_pending.to_sat() + balance.untrusted_pending.to_sat(),
 					"last_broadcast": last.map(|r| json!({"state": r.state, "txid": r.txid})),
-					"transactions": history.into_iter().map(|tx| json!({"txid": tx.txid.to_string(), "amount_sat": tx.balance_change.to_sat(), "confirmed": tx.confirmation.is_some()})).collect::<Vec<_>>()}))
+					"transactions": history.into_iter().map(|tx| json!({"txid": tx.txid.to_string(), "amount_sat": tx.balance_change.to_sat(), "immature": tx.immature, "confirmed": tx.confirmation.is_some()})).collect::<Vec<_>>()}))
 			},
 			Operation::Prepare => {
 				accounts.pending.remove(&directory);
@@ -355,8 +356,8 @@ async fn request(State(state): State<Arc<ServerState>>, Json(request): Json<Requ
 				let tx = pending.signed.as_ref().context("Scan and verify the signed response first")?.clone();
 				ensure!(tx.compute_txid().to_string() == request.txid, "Transaction changed");
 				tokio::time::timeout(Duration::from_secs(90), wallet.sync(main.chain())).await.context("Refresh timed out. No transaction was broadcast")??;
-				let unspent: std::collections::HashSet<_> = wallet.list_unspent().iter().map(|coin| coin.outpoint).collect();
-				ensure!(tx.input.iter().all(|input| unspent.contains(&input.previous_output)), "An input is no longer unspent. Refresh and review your wallet");
+				let unspent = wallet.mature_unspent_outpoints();
+				ensure!(tx.input.iter().all(|input| unspent.contains(&input.previous_output)), "An input is no longer spendable. Refresh and review your wallet");
 				let mut record = Relay { txid: request.txid, transaction: STANDARD.encode(bitcoin::consensus::serialize(&tx)), state: "pending_broadcast".into() };
 				save(&relay_file, &record)?;
 				wallet.register_tx(&tx).await?;
@@ -393,7 +394,7 @@ where F: FnOnce() -> anyhow::Result<()> + Send {
 	ensure!(estimate.fee.max(policy.anchor()).checked_add(policy.miner_fee()).context("Recovery reserve overflow")?.to_sat() == board.reserve, "Ark costs changed; review again");
 	let mut source = open(&root, &account).await?;
 	tokio::time::timeout(Duration::from_secs(90), source.sync(main.chain())).await.context("Refresh timed out. No transaction was broadcast")??;
-	let unspent: std::collections::HashSet<_> = source.list_unspent().iter().map(|u| u.outpoint).collect();
+	let unspent = source.mature_unspent_outpoints();
 	ensure!(signed.unsigned_tx.input.iter().all(|input| unspent.contains(&input.previous_output)), "A funding input was spent; review again");
 	ensure!(pending.created.elapsed() < Duration::from_secs(1800), "Boarding request expired; review again");
 	let transaction = signed.clone().extract_tx()?;
@@ -461,6 +462,14 @@ mod tests {
 			input: vec![bitcoin::TxIn { previous_output: bitcoin::OutPoint::new(bitcoin::Txid::from_byte_array([11;32]), 0), ..Default::default() }],
 			output: vec![bitcoin::TxOut { value: Amount::from_sat(100_000), script_pubkey: own.script_pubkey() }] };
 		wallet.inner.apply_unconfirmed_txs([(funding.clone(), 1)]);
+		let inventory = super::super::onchain::inventory(&wallet).unwrap();
+		assert_eq!(inventory["coins"][0]["amount_sat"], 100_000);
+		assert_eq!(inventory["coins"][0]["address"], own.to_string());
+		assert!(inventory["coins"][0]["confirmation_height"].is_null());
+		assert_eq!(inventory["addresses"].as_array().unwrap().len(), 1);
+		assert_eq!(inventory["addresses"][0]["used"], true);
+		assert_eq!(inventory["addresses"][0]["branch"], "receive");
+		assert_eq!(super::super::onchain::inventory(&wallet).unwrap(), inventory);
 		let recipient = fixtures()[1]["receive_address"].as_str().unwrap().parse::<bitcoin::Address<_>>().unwrap().require_network(Network::Bitcoin).unwrap();
 		let rate = bitcoin::FeeRate::from_sat_per_vb(2).unwrap();
 		assert!(super::super::onchain::prepare_reviewed_send(&mut wallet, own, None, rate).await.is_err());

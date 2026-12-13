@@ -19,6 +19,7 @@ private struct JarsSendView: View {
     let discard: (String) async throws -> JoinBlaketPayment
     let activity: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var scanningRecipient = false
     @State private var destination = ""
     @State private var amount = ""
     @State private var rate = "1"
@@ -84,7 +85,12 @@ private struct JarsSendView: View {
                                 LabeledContent("Total before mining fee", value: "\(bond.total.formatted()) sats")
                                 Text("The mining fee comes out of this total. The review shows the exact amount to lock.").font(.caption)
                                 Text(bond.address).font(.footnote.monospaced())
-                            } else { TextField("XBT address", text: $destination).textInputAutocapitalization(.never).autocorrectionDisabled() }
+                            } else {
+                                TextField("XBT address", text: $destination).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                Button { scanningRecipient = true } label: {
+                                    Label("Scan recipient", systemImage: "qrcode.viewfinder")
+                                }.accessibilityIdentifier("jars-scan-recipient")
+                            }
                             if let withdrawal {
                                 LabeledContent("Bond value", value: "\(withdrawal.value_sat.formatted()) sats").accessibilityIdentifier("jars-withdraw-value")
                                 LabeledContent("Unlock date", value: withdrawal.unlockDescription)
@@ -110,6 +116,20 @@ private struct JarsSendView: View {
                 }.walletPageContent().id("jar-send-content").textFieldStyle(WalletInputStyle()).disabled(busy)
             }.walletPageBackground().navigationTitle(withdrawal != nil ? "Withdraw bond" : bond == nil ? "Jar payment" : "Fund fidelity bond").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+                .fullScreenCover(isPresented: $scanningRecipient) {
+                    QRScannerView(title: "Scan recipient", instruction: withdrawal == nil ? "Scan an XBT address or payment request." : "Scan an address without an amount. The entire bond is withdrawn.") { frame in
+                        guard !busy, !attempted, bond == nil, review == nil else { return (true, "") }
+                        do {
+                            let payment = try PaymentInput.onchainRecipient(frame, sweep: withdrawal != nil)
+                            destination = payment.destination
+                            amount = payment.amountSat.map { String($0) } ?? ""
+                            message = "Check the recipient and amount before reviewing."
+                            return (true, "")
+                        } catch {
+                            return (false, withdrawal == nil ? "Scan an on-chain XBT payment." : "Scan an address without an amount.")
+                        }
+                    }
+                }
                 .onDisappear { task?.cancel() }
                 .onChange(of: review?.payment.id) { _, _ in proxy.scrollTo("jar-send-content", anchor: .top) }
         }

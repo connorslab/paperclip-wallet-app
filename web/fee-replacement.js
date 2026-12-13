@@ -29,11 +29,13 @@ window.PaperclipFeeReplacement = {
           !Array.isArray(review.recipients) || !review.recipients.length || review.recipients.some(r => typeof r.address !== 'string' || !r.address.length || r.address.length > 128 || !Number.isSafeInteger(r.amount_sat) || r.amount_sat <= 0 || r.amount_sat > 2_100_000_000_000_000)) {
           throw new Error('The fee review is incomplete. No replacement was submitted.');
         }
-        const recipients = review.recipients.map(r => r.amount_sat.toLocaleString() + ' sats to\n' + r.address).join('\n\n');
         output.textContent = '';
-        if (!await PaperclipReview.ask('Increase the fee for this payment?\n\n' + recipients +
-          '\n\nOriginal fee: ' + review.old_fee_sat.toLocaleString() + ' sats\nNew total fee: ' + review.new_fee_sat.toLocaleString() +
-          ' sats\nAdditional debit: ' + review.additional_fee_sat.toLocaleString() + ' sats\n\nRecipients and amounts stay the same. Confirmation is still required.')) return;
+        if (!await PaperclipReview.payment({
+          title:'Review fee increase', route:paymentRoute('On-chain'), amount:satText(review.additional_fee_sat), label:'Additional debit',
+          costs:[['Original fee',satText(review.old_fee_sat)],['Additional debit',satText(review.additional_fee_sat)],['New total fee',satText(review.new_fee_sat)]],
+          references:review.recipients.map(r => [satText(r.amount_sat) + ' to',r.address]),
+          notice:'Recipients and amounts stay the same. Confirmation is still required.'
+        })) return;
         if (!currentWallet(context) || !token || !area.isConnected || fee.value !== entered) return;
         submitted = true; output.textContent = 'Submitting replacement…';
         const result = await mutate('onchain/replacement/commit', {replacement_txid: review.replacement_txid, new_fee_sat: review.new_fee_sat});

@@ -11,6 +11,14 @@ const PaperclipActivity = (() => {
   function chainRow(row,qr=false) {
     const change=amount(qr?row.amount_sat:row.balance_change_sat);
     const height=Number.isSafeInteger(row.confirmation?.height)&&row.confirmation.height>=0?row.confirmation.height:null;
+    const wait=row.immature;
+    if (wait && Number.isSafeInteger(wait.blocks_remaining) && wait.blocks_remaining > 0 &&
+        Number.isSafeInteger(wait.spend_height) && wait.spend_height > 0) {
+      const blocks=wait.blocks_remaining.toLocaleString()+(wait.blocks_remaining===1?' block left':' blocks left');
+      return {kind:'onchain',qr,change,reference:typeof row.txid==='string'?row.txid:'',
+        title:'Mining reward',state:'immature',badge:wait.extended?'Immature \u00b7 Extended CBM':'Immature',
+        when:blocks,fee:null,raw:row,explanation:'Locked until '+(wait.extended?'extended ':'')+'coinbase maturity. First eligible block '+wait.spend_height.toLocaleString()+' \u00b7 '+blocks+'.'};
+    }
     const confirmed=qr?row.confirmed===true:height!==null;
     const unconfirmed=qr?row.confirmed===false:row.confirmation===null;
     return {kind:'onchain',qr,change,reference:typeof row.txid==='string'?row.txid:'',
@@ -85,6 +93,12 @@ const PaperclipActivity = (() => {
   return {
     init(){document.getElementById('activity-filters').addEventListener('click',event=>{const next=event.target.closest('[data-activity-filter]')?.dataset.activityFilter;if(['all','ark','onchain'].includes(next)){filter=next;render();}});},
     set(arkRecords,chainRecords){ark=records(arkRecords)?.map(arkRow)??null;onchain=records(chainRecords)?.slice().reverse().map(row=>chainRow(row))??null;render();return ark!==null&&onchain!==null;},
+    preview(rows, qr) {
+      const valid = records(rows);
+      if (!valid) return null;
+      const recent = qr ? valid.slice(0, 3) : valid.slice(-3).reverse();
+      return recent.map(row => chainRow(row, qr));
+    },
     reset,
     renderQR(rows,list){list.replaceChildren();const valid=records(rows);if(valid===null){list.textContent='Could not read account activity. Refresh to try again.';return;}if(!valid.length){list.textContent='No transactions in this account yet.';return;}appendRows(list,valid.map(row=>chainRow(row,true)));}
   };

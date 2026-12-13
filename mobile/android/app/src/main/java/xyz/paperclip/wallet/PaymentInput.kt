@@ -10,6 +10,15 @@ internal object PaymentInput {
 		return if (value.startsWith("lightning:", true)) value.drop(10) else value
 	}
 
+	// This fills a draft only. Review validates the address checksum and network.
+	fun onchainRecipient(text: String, sweep: Boolean = false): ScannedPayment {
+		require(!text.trim().startsWith("lightning:", true))
+		val payment = scan(text)
+		require(!sweep || payment.amount == null)
+		require(payment.destination.matches(Regex("(?:(?i:bc1|tb1|bcrt1)[a-zA-Z0-9]{11,86}|[13mn2][1-9A-HJ-NP-Za-km-z]{24,34})")))
+		return payment
+	}
+
 	fun scan(text: String): ScannedPayment {
 		val value = normalize(text)
 		require(

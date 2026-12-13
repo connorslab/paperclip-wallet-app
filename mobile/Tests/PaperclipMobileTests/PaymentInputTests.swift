@@ -2,6 +2,17 @@ import XCTest
 @testable import PaperclipMobile
 
 final class PaymentInputTests: XCTestCase {
+    func testOnchainRecipientScan() throws {
+        let address = "bcrt1q" + String(repeating: "x", count: 38)
+        let uri = "bitcoin:" + address + "?amount=0.00000001"
+        XCTAssertEqual(try PaymentInput.onchainRecipient(uri).amountSat, 1)
+        XCTAssertEqual(try PaymentInput.onchainRecipient(address, sweep: true).destination, address)
+        XCTAssertThrowsError(try PaymentInput.onchainRecipient(uri, sweep: true))
+        for invalid in ["lightning:" + address, "lnbc100u1example", "https://example.org", uri + "&amount=1", "ark1abc"] {
+            XCTAssertThrowsError(try PaymentInput.onchainRecipient(invalid))
+        }
+    }
+
     func testInvoicePresentationAcceptsClipboardURIAndUppercase() {
         XCTAssertEqual(PaymentInput.normalized(" \nLIGHTNING:LNBC100u1example\n"), "LNBC100u1example")
         XCTAssertTrue(PaymentInput.isBolt11(" LIGHTNING:LNBC100u1example "))

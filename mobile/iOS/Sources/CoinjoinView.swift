@@ -111,7 +111,8 @@ struct CoinjoinView: View {
                         HStack { VStack(alignment: .leading, spacing: 4) {
                             Text(amount(coin["amount_sat"])).font(.headline)
                             Text("\((coin["label"] as? String ?? "unmixed").capitalized) · \(coin["confirmed"] as? Bool == true ? "Confirmed" : "Unconfirmed")").font(.caption).foregroundStyle(PaperclipTheme.muted)
-                            if coin["available"] as? Bool != true { Text("Reserved or not yet spendable").font(.caption).foregroundStyle(PaperclipTheme.muted) }
+                            if let wait = miningRewardStatus(coin) { Text(wait).font(.caption).foregroundStyle(PaperclipTheme.orange) }
+                            else if coin["available"] as? Bool != true { Text("Reserved or not yet spendable").font(.caption).foregroundStyle(PaperclipTheme.muted) }
                             Text(String((coin["outpoint"] as? String ?? "").prefix(18)) + "…").font(.caption2.monospaced())
                         }; Spacer(); Image(systemName: coin["available"] as? Bool == true ? "chevron.right" : "lock") }
                     }.disabled(coin["available"] as? Bool != true)

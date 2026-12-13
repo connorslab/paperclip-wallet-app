@@ -141,6 +141,7 @@ fn cpfp_internal_to_error(e: CpfpInternalError) -> CpfpError {
 /// The broadcast walk inserts CPFP children into the wallet, which BDK can't undo. Running it on
 /// a replica keeps that mutation off the live wallet.
 pub struct WalletReplica {
+	excluded: Vec<bitcoin::OutPoint>,
 	inner: BdkWallet,
 }
 
@@ -171,7 +172,7 @@ impl WalletReplica {
 			.load_wallet_no_persist(changeset)?
 			.expect("changeset carries a descriptor");
 
-		Ok(WalletReplica { inner })
+		Ok(WalletReplica { inner, excluded: Vec::new() })
 	}
 
 	/// Mark the given wave's children as confirmed at the replica tip, so the next wave can
@@ -243,7 +244,7 @@ impl WalletReplica {
 				if gated {
 					continue;
 				}
-				let child = match self.inner.make_signed_p2a_cpfp(parent, *fees, signers) {
+				let child = match self.inner.make_signed_p2a_cpfp_excluding(parent, *fees, signers, &self.excluded) {
 					Ok(child) => child,
 					// Skip for now; the next wave's confirmed change may cover it.
 					Err(CpfpInternalError::InsufficientConfirmedFunds(_)) => continue,
@@ -290,6 +291,7 @@ impl WalletReplica {
 /// to be used as an onboard and exit wallet, so that
 /// wrapper only needs to proxy the methods.
 pub struct OnchainWallet {
+	pub(super) reward_expiry: std::collections::HashMap<bitcoin::BlockHash, bool>,
 	pub inner: BdkWallet,
 	pub(super) signers: SignersContainer,
 	pub(super) db: Arc<dyn BarkPersister>,
@@ -333,7 +335,7 @@ impl OnchainWallet {
 			None => BdkWallet::create(receive.to_owned(), change.to_owned()).network(network).create_wallet_no_persist()?,
 		};
 		let signers = SignersContainer::new();
-		let mut wallet = Self { inner, signers, db };
+		let mut wallet = Self { inner, signers, db, reward_expiry: Default::default() };
 		wallet.recover_authorized_sends().await?;
 		Ok(wallet)
 	}
@@ -352,7 +354,7 @@ impl OnchainWallet {
 			None => BdkWallet::create(external.clone(), internal).network(network).create_wallet_no_persist()?,
 		};
 		let signers = inner.build_signers(external).context("error building SegWit wallet signers")?;
-		let mut wallet = Self { inner, signers, db };
+		let mut wallet = Self { inner, signers, db, reward_expiry: Default::default() };
 		wallet.recover_authorized_sends().await?;
 		Ok(wallet)
 	}
@@ -374,7 +376,7 @@ impl OnchainWallet {
 			None => BdkWallet::create(external.clone(), internal).network(network).create_wallet_no_persist()?,
 		};
 		let signers = inner.build_signers(external).context("error building SegWit wallet signers")?;
-		let mut wallet = Self { inner, signers, db };
+		let mut wallet = Self { inner, signers, db, reward_expiry: Default::default() };
 		wallet.recover_authorized_sends().await?;
 		Ok(wallet)
 	}
@@ -399,7 +401,7 @@ impl OnchainWallet {
 		};
 		let signers = wallet.build_signers(desc).context("error building wallet signers")?;
 
-		let mut wallet = Self { inner: wallet, signers, db };
+		let mut wallet = Self { inner: wallet, signers, db, reward_expiry: Default::default() };
 		wallet.recover_authorized_sends().await?;
 		Ok(wallet)
 	}
@@ -441,7 +443,7 @@ impl OnchainWalletTrait for OnchainWallet {
 		destinations: &[(Address, Amount)],
 		fee_rate: FeeRate,
 	) -> anyhow::Result<Psbt> {
-		let mut b = self.inner.build_tx();
+		let mut b = self.build_tx();
 		b.ordering(TxOrdering::Untouched);
 		for (dest, amount) in destinations {
 			b.add_recipient(dest.script_pubkey(), *amount);
@@ -455,7 +457,7 @@ impl OnchainWalletTrait for OnchainWallet {
 		destination: Address,
 		fee_rate: FeeRate,
 	) -> anyhow::Result<Psbt> {
-		let mut b = self.inner.build_tx();
+		let mut b = self.build_tx();
 		b.drain_to(destination.script_pubkey());
 		b.fee_rate(fee_rate);
 		b.drain_wallet();
@@ -480,7 +482,8 @@ impl OnchainWalletTrait for OnchainWallet {
 		tx: &Transaction,
 		fees: MakeCpfpFees,
 	) -> Result<Transaction, CpfpError> {
-		WalletExt::make_signed_p2a_cpfp(&mut self.inner, tx, fees, &self.signers)
+		let excluded = self.immature_outpoints();
+		WalletExt::make_signed_p2a_cpfp_excluding(&mut self.inner, tx, fees, &self.signers, &excluded)
 			.inspect_err(|e| error!("Error creating signed P2A CPFP: {}", e))
 			.map_err(cpfp_internal_to_error)
 	}
@@ -494,6 +497,7 @@ impl OnchainWalletTrait for OnchainWallet {
 			.map_err(|e|
 				CpfpError::InternalError(format!("failed to build wallet replica: {}", e)),
 			)?;
+		replica.excluded = self.immature_outpoints();
 		let waves = replica.sign_p2a_cpfp_walk(exits, relayed, &self.signers)
 			.map_err(cpfp_internal_to_error)?;
 
@@ -656,13 +660,27 @@ impl OnchainWallet {
 
 		debug!("Current balance: {}", self.inner.balance());
 		trace!("Current unconfirmed txs: {:?}", self.unconfirmed_txids().collect::<Vec<_>>());
+		self.refresh_reward_expiry(chain).await;
 		self.rebroadcast_txs(chain, bark_runtime::timestamp_secs()).await?;
 
 		Ok(())
 	}
 
 	pub fn balance(&self) -> Balance {
-		self.inner.balance()
+		let mut balance = self.inner.balance();
+		let tip = self.latest_checkpoint().height();
+		for coin in self.inner.list_unspent() {
+			if let Some(m) = self.immature(&coin) {
+				// Only move rewards BDK has already counted as confirmed.
+				if m.extended &&
+					coin.chain_position.confirmation_height_upper_bound().is_some_and(|h|
+						tip.saturating_sub(h) + 1 >= bitcoin::constants::COINBASE_MATURITY) {
+					balance.confirmed -= coin.txout.value;
+					balance.immature += coin.txout.value;
+				}
+			}
+		}
+		balance
 	}
 
 	pub fn list_unspent(&self) -> Vec<LocalOutput> {
@@ -679,6 +697,8 @@ impl OnchainWallet {
 	/// [`WalletTxInfo::onchain_fees`].
 	pub fn list_transaction_infos(&self) -> anyhow::Result<Vec<WalletTxInfo>> {
 		let mut out = Vec::new();
+		let rewards: std::collections::HashMap<_, _> = self.inner.list_unspent()
+			.filter_map(|coin| self.immature(&coin).map(|m| (coin.outpoint.txid, m))).collect();
 		for canon in self.inner.transactions() {
 			let txid = canon.tx_node.txid;
 			let tx = canon.tx_node.tx.clone();
@@ -702,11 +722,12 @@ impl OnchainWallet {
 
 			// A P2A fee anchor is anyone-can-spend (BIP-431), so its spend
 			// carries no signature: both witness and script_sig are empty.
-			let is_cpfp = tx.input.iter()
+			let is_cpfp = !tx.is_coinbase() && tx.input.iter()
 				.any(|i| i.script_sig.is_empty() && (i.witness.is_empty()
 					|| i.witness == bitcoin::Witness::from_slice(&[bitcoin_ext::fee::standard_anchor_script().as_bytes()])));
 
 			out.push(WalletTxInfo {
+				immature: rewards.get(&txid).copied(),
 				txid,
 				tx,
 				onchain_fees,
@@ -782,7 +803,10 @@ impl OnchainWallet {
 	}
 
 	pub fn build_tx(&mut self) -> TxBuilder<'_, DefaultCoinSelectionAlgorithm> {
-		self.inner.build_tx()
+		let excluded = self.immature_outpoints();
+		let mut builder = self.inner.build_tx();
+		for point in excluded { builder.add_unspendable(point); }
+		builder
 	}
 
 	#[cfg(feature = "bitcoind-rpc")]
@@ -931,6 +955,7 @@ impl OnchainWallet {
 		}
 
 		debug!("Current balance: {}", self.inner.balance());
+		self.refresh_reward_expiry(chain).await;
 		self.rebroadcast_txs(chain, bark_runtime::timestamp_secs()).await
 	}
 

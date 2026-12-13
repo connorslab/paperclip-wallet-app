@@ -287,6 +287,14 @@ impl From<Arc<Transaction>> for TransactionInfo {
 	}
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(ToSchema))]
+pub struct ImmatureReward {
+	pub extended: bool,
+	pub spend_height: u32,
+	pub blocks_remaining: u32,
+}
+
 /// A richer wallet-transaction summary returned by the onchain transactions endpoint.
 ///
 /// Includes the raw transaction plus its fee, the wallet's net balance change, and
@@ -294,6 +302,8 @@ impl From<Arc<Transaction>> for TransactionInfo {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct WalletTxInfo {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub immature: Option<ImmatureReward>,
 	#[cfg_attr(feature = "utoipa", schema(value_type = String))]
 	pub txid: Txid,
 	#[serde(with = "bitcoin::consensus::serde::With::<bitcoin::consensus::serde::Hex>")]
@@ -321,6 +331,9 @@ pub struct WalletTxInfo {
 impl From<bark::onchain::WalletTxInfo> for WalletTxInfo {
 	fn from(v: bark::onchain::WalletTxInfo) -> Self {
 		WalletTxInfo {
+			immature: v.immature.map(|m| ImmatureReward {
+				extended: m.extended, spend_height: m.spend_height, blocks_remaining: m.blocks_remaining,
+			}),
 			txid: v.txid,
 			tx: (*v.tx).clone(),
 			onchain_fees: v.onchain_fees,

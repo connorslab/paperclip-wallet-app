@@ -11,11 +11,14 @@ function fixture(network, lightningEnabled = true, empty = false) {
   const element = id => {
     assert(ids.has(id), 'UI element must exist in the HTML: ' + id);
     if (!elements.has(id)) elements.set(id, {value: '', textContent: '', hidden: false, dataset: {}, showModal() { this.open = true; }, close() { this.open = false; }, focus() {},
-      closest() { return this; }, setAttribute() {}, replaceChildren() {}, append() {}, addEventListener(type, fn) { this[type] = fn; }});
+      closest() { return this; }, querySelectorAll() { return []; }, setAttribute() {}, replaceChildren() {}, append() {}, addEventListener(type, fn) { this[type] = fn; }});
     return elements.get(id);
   };
   let failPath = null;
-  const context = vm.createContext({crypto:webcrypto, window: {addEventListener() {}}, PaperclipReview: {ask: async () => true, cancel() {}}, PaperclipReceive: {show() {}, clear() {}}, document: {addEventListener() {}, getElementById: element, createElement: () => ({textContent:'',append() {}})}, confirm: () => true, URL, btoa, AbortController, setTimeout, clearTimeout, setInterval: () => {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  const context = vm.createContext({crypto:webcrypto, window: {addEventListener() {}}, PaperclipReview: {ask: async () => true, cancel() {},
+    payment({route, amount, costs, references = [], notice}) {
+      return this.ask([route,amount,...costs.map(parts=>parts.join(': ')),...references.flat(),notice].join('\n'));
+    }}, PaperclipReceive: {show() {}, clear() {}}, document: {addEventListener() {}, getElementById: element, createElement: () => ({textContent:'',append() {}})}, confirm: () => true, URL, btoa, AbortController, setTimeout, clearTimeout, setInterval: () => {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: async (path, options) => {
       if(path.endsWith('/submissions/ack'))return {ok:true,status:200,json:async()=>({id:JSON.parse(options.body).id,acknowledged:true})};
       if(path.endsWith('/submissions')&&options.method==='GET')return {ok:true,status:200,json:async()=>({version:1,pending:[],recent:[]})};
@@ -390,7 +393,7 @@ for (const mode of ['fixed', 'old-server', 'changed-during-review']) {
   f.element('ln-destination').value = 'ln-fixed-test-invoice';
   f.context.PaperclipReview.ask = async text => {
     assert.match(text, /Maximum total: 8,000 sats/);
-    assert.match(text, /Pay 2,000 sats/);
+    assert.match(text, /Ark Lightning.*\n2,000 sats/);
     if (mode === 'changed-during-review') f.element('ln-destination').value = 'another-invoice';
     return true;
   };

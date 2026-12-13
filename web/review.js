@@ -33,6 +33,25 @@ window.PaperclipReview = (() => {
     return node;
   }
   return { ask: message => open(document.createTextNode(message)),
+    payment({title, route, amount, label = 'Recipient receives', costs, references = [], notice}) {
+      const content = element('div', '', 'send-review');
+      const hero = element('div', '', 'send-total');
+      hero.append(element('span', route), element('strong', amount), element('small', label));
+      const rows = element('dl', '', 'send-breakdown');
+      for (const [name, value] of costs) {
+        const row = element('div', '');
+        row.append(element('dt', name + ': '), element('dd', value));
+        rows.append(row);
+      }
+      content.append(hero, rows);
+      for (const [name, value] of references) {
+        const field = element('div', '', 'send-reference');
+        field.append(element('span', name), element('code', value));
+        content.append(field);
+      }
+      if (notice) content.append(element('p', notice, 'send-notice'));
+      return open(content, title);
+    },
     bridgeOffer(review) {
       const content = element('div', '', 'withdrawal-review');
       const details = element('dl', '', 'jam-payment-costs');

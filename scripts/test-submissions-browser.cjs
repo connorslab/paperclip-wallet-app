@@ -41,7 +41,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    // Navigation identifiers may evolve; focus the form through its containing screen.
    await page.evaluate(()=>{const screen=document.getElementById('send').closest('[data-screen]');PaperclipNavigation.show(screen.dataset.screen);});
    await page.locator('#destination').fill('ark1-synthetic-recipient');await page.locator('#amount').fill('1000');
-   await page.locator('#send button').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
+   await page.locator('#send button:not(.scan-payment)').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
   }
   const first=await open();await send(first);
   await first.locator('#transaction-result-title').filter({hasText:'Result not confirmed'}).waitFor();assert.equal(sends.length,1);

@@ -104,6 +104,7 @@ fn coin(
 		.into_iter()
 		.find(|u| u.outpoint == out)
 		.context("coin unavailable")?;
+	ensure!(wallet.immature(&local).is_none(), "Mining reward has not matured");
 	let branch = if local.keychain == KeychainKind::External {
 		0
 	} else {
@@ -253,7 +254,7 @@ fn round_mut<'a>(s: &'a mut State, r: &Value) -> anyhow::Result<&'a mut Round> {
 		.context("round not found")
 }
 fn summary(s: &State, w: &OnchainWallet) -> Value {
-	let coins:Vec<_>=w.list_unspent().iter().map(|c|json!({"outpoint":c.outpoint.to_string(),"amount_sat":c.txout.value.to_sat(),"confirmed":matches!(c.chain_position,bdk_wallet::chain::ChainPosition::Confirmed{..}),"label":s.labels.get(&c.txout.script_pubkey.to_hex_string()).map(String::as_str).unwrap_or("unclassified"),"available":available(s,c.outpoint)})).collect();
+	let coins:Vec<_>=w.list_unspent().iter().map(|c|json!({"outpoint":c.outpoint.to_string(),"amount_sat":c.txout.value.to_sat(),"confirmed":matches!(c.chain_position,bdk_wallet::chain::ChainPosition::Confirmed{..}),"label":s.labels.get(&c.txout.script_pubkey.to_hex_string()).map(String::as_str).unwrap_or("unclassified"),"immature":w.immature(c),"available":w.immature(c).is_none() && available(s,c.outpoint)})).collect();
 	let activity:Vec<_>=w.list_transaction_infos().unwrap_or_default().iter().map(|t|json!({"txid":t.txid.to_string(),"change_sat":t.balance_change.to_sat(),"confirmed":t.confirmation.is_some(),"timestamp":t.timestamp})).collect();
 	let rounds:Vec<_>=s.rounds.iter().rev().map(|r| {
 		let plan=r.plan().ok();

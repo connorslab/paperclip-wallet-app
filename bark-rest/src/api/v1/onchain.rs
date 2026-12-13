@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -9,6 +10,7 @@ use bitcoin::Amount;
 use tracing::info;
 use utoipa::OpenApi;
 
+use bark::onchain::bdk_wallet::KeychainKind;
 use bark::onchain::{OnchainWallet, OnchainWalletTrait};
 
 use crate::ServerState;
@@ -39,6 +41,7 @@ pub fn router() -> Router<Arc<ServerState>> {
 		.route("/send/commit", post(send_commit))
 		.route("/send-many", post(onchain_send_many))
 		.route("/drain", post(onchain_drain))
+		.route("/inventory", get(onchain_inventory))
 		.route("/utxos", get(onchain_utxos))
 		.route("/transactions", get(onchain_transactions))
 		.route("/sync", post(onchain_sync))
@@ -131,7 +134,7 @@ where F: FnOnce() -> anyhow::Result<()> + Send {
 		guard.sync(wallet.chain()).await?;
 		anyhow::ensure!(reviewed.created.elapsed() < std::time::Duration::from_secs(60), "Payment review expired during refresh");
 		let chain = cast_bdk_mut(&mut *guard)?;
-		let unspent: std::collections::HashSet<_> = chain.list_unspent().iter().map(|u| u.outpoint).collect();
+		let unspent = chain.mature_unspent_outpoints();
 		anyhow::ensure!(reviewed.psbt.unsigned_tx.input.iter().all(|i| unspent.contains(&i.previous_output)), "Inputs changed; review again");
 		before_submit()?;
 		chain.finish_reviewed_send(reviewed.psbt, &[(reviewed.destination, reviewed.amount)]).await
@@ -195,6 +198,7 @@ where F: FnOnce() -> anyhow::Result<()> + Send {
 		onchain_send,
 		onchain_send_many,
 		onchain_drain,
+		onchain_inventory,
 		onchain_utxos,
 		onchain_transactions,
 		onchain_sync,
@@ -451,6 +455,45 @@ pub async fn onchain_drain(
 		.context("Failed to drain onchain wallet")?;
 
 	Ok(axum::Json(bark_json::cli::onchain::Send { txid }))
+}
+
+/// Read one wallet snapshot. Never advance an address index or infer change on a shared branch.
+pub(super) fn inventory(wallet: &OnchainWallet) -> anyhow::Result<serde_json::Value> {
+	let mut seen = HashSet::new();
+	let mut coins = Vec::new();
+	for output in wallet.list_output() {
+		seen.insert((output.keychain, output.derivation_index));
+		if output.is_spent { continue; }
+		coins.push(serde_json::json!({
+			"outpoint": output.outpoint.to_string(),
+			"address": bitcoin::Address::from_script(&output.txout.script_pubkey, wallet.network())?.to_string(),
+			"amount_sat": output.txout.value.to_sat(),
+			"confirmation_height": output.chain_position.confirmation_height_upper_bound(),
+			"immature": wallet.immature(&output),
+		}));
+	}
+	let shared = wallet.keychains().count() == 1;
+	let mut addresses = Vec::new();
+	for ((keychain, index), script) in wallet.spk_index().revealed_spks(..) {
+		let branch = match keychain {
+			KeychainKind::External if shared => "shared",
+			KeychainKind::External => "receive",
+			KeychainKind::Internal => "change",
+		};
+		addresses.push(serde_json::json!({
+			"address": bitcoin::Address::from_script(&script, wallet.network())?.to_string(),
+			"index": index, "branch": branch, "used": seen.contains(&(keychain, index)),
+		}));
+	}
+	Ok(serde_json::json!({"coins": coins, "addresses": addresses}))
+}
+
+#[utoipa::path(get, path = "/inventory", tag = "onchain",
+	responses((status = 200, description = "Unspent outputs and previously revealed wallet addresses", body = serde_json::Value)))]
+async fn onchain_inventory(State(state): State<Arc<ServerState>>) -> HandlerResult<Json<serde_json::Value>> {
+	let onchain = state.require_onchain()?;
+	let guard = onchain.read().await;
+	Ok(Json(inventory(cast_bdk(&*guard)?)?))
 }
 
 #[utoipa::path(

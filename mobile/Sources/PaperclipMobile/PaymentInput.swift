@@ -18,6 +18,16 @@ public enum PaymentInput {
         case invalid
         public var errorDescription: String? { "This QR code is not a supported payment request. Use an address, Lightning invoice, offer, or Bitcoin URI without unsupported required parameters." }
     }
+    /// Only prefill the draft. Network and checksum validation belongs to payment review.
+    public static func onchainRecipient(_ text: String, sweep: Bool = false) throws -> ScannedPayment {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("lightning:") else { throw ScanError.invalid }
+        let payment = try scanned(text)
+        guard !sweep || payment.amountSat == nil,
+              payment.destination.range(of: #"^(?:(?i:bc1|tb1|bcrt1)[a-zA-Z0-9]{11,86}|[13mn2][1-9A-HJ-NP-Za-km-z]{24,34})$"#,
+                                        options: [.regularExpression]) != nil else { throw ScanError.invalid }
+        return payment
+    }
+
     public static func scanned(_ text: String) throws -> ScannedPayment {
         let value = normalized(text)
         guard !value.isEmpty, value.utf8.count <= 16384, !value.contains(where: { $0.isWhitespace }) else { throw ScanError.invalid }

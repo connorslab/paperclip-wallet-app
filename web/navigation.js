@@ -1,7 +1,14 @@
 'use strict';
 // Navigation never repeats a wallet action or dismisses an uncertain payment.
 (() => {
-  const titles = {overview:'Your wallet', 'ark-send':'Send Ark', 'ark-receive':'Receive Ark', 'onchain-send':'Send on-chain', 'onchain-receive':'Receive on-chain', transfer:'Send & receive', onchain:'On-chain', lightning:'Lightning', 'ark-lightning':'Send from Ark', 'ark-lightning-receive':'Receive into Ark', 'ark-lightning-offer':'Ark reusable offer', 'ark-lightning-status':'Ark payment status', node:'Your Lightning node', 'node-pay':'Send from your node', 'node-receive':'Receive into your node', 'node-activity':'Node payment activity', 'bridge-reusable':'Reusable bridge offers', 'bridge-send':'Pay BTC with XBT', 'bridge-send-detail':'Review Bridge payment', 'bridge-send-activity':'Bridge payment activity', bridge:'Paperclip Bridge', 'bridge-detail':'Bridge receive request', 'bridge-activity':'Bridge activity', activity:'Activity', settings:'Settings', recovery:'Recovery', health:'Wallet health', coinjoin:'Jars', wallets:'Your wallets', signing:'Send with your signer'};
+  const titles = {overview:'Wallet', 'ark-send':'Send Ark', 'ark-receive':'Receive Ark', 'onchain-send':'Send on-chain', 'onchain-receive':'Receive on-chain', transfer:'Send & receive', onchain:'On-chain tools', lightning:'Lightning', 'ark-lightning':'Send from Ark', 'ark-lightning-receive':'Receive into Ark', 'ark-lightning-offer':'Ark reusable offer', 'ark-lightning-status':'Ark payment status', node:'Your Lightning node', 'node-pay':'Send from your node', 'node-receive':'Receive into your node', 'node-activity':'Node payment activity', 'bridge-reusable':'Reusable bridge offers', 'bridge-send':'Pay BTC with XBT', 'bridge-send-detail':'Review Bridge payment', 'bridge-send-activity':'Bridge payment activity', bridge:'Paperclip Bridge', 'bridge-detail':'Bridge receive request', 'bridge-activity':'Bridge activity', activity:'Activity', settings:'Settings', recovery:'Recovery', health:'Wallet health', coinjoin:'Jars', wallets:'Your wallets', signing:'Send with your signer'};
+  const artwork = document.querySelector('.balance-art g');
+  for (let i = 0; i < 38; i++) {
+    const strand = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    strand.setAttribute('d', 'M0 ' + (180 + i * 2) + ' C155 ' + (300 - i * 9) + ' 190 ' +
+      (5 + i * 8) + ' 310 ' + (95 + i * 3) + ' S470 ' + (140 - i * 5) + ' 580 ' + (18 + i * 3));
+    artwork.append(strand);
+  }
   let current = 'overview', revision = 0;
   const valid = view => Object.hasOwn(titles, view);
   const requestedView = () => valid(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
@@ -16,6 +23,7 @@
     if (record && view !== current) history.pushState({paperclipView:view, parent:current}, '', '#' + view);
     if (view !== current) revision++;
     current = view;
+    $('wallet').dataset.page = view;
     const heading = $('view-title');
     heading.textContent = titles[view]; heading.tabIndex = -1;
     document.title = titles[view] + ' · Paperclip Wallet';
@@ -34,8 +42,7 @@
     document.querySelectorAll('.task-switch [data-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === view)));
     document.querySelector('.transfer-switch').hidden = view === 'ark-send' || view === 'ark-receive';
     if (view === 'ark-send' || view === 'ark-receive') transfer(view.slice(4));
-    $('board').hidden = view === 'onchain-receive';
-    $('board').nextElementSibling.hidden = view === 'onchain-receive';
+    heading.classList.toggle('ark-view', view.startsWith('ark-') || view === 'transfer');
     window.scrollTo({top:0, behavior:'instant'});
     if (focus) heading.focus({preventScroll:true});
     window.dispatchEvent(new CustomEvent('paperclip:view', {detail:view}));

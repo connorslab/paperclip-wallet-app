@@ -309,11 +309,58 @@ async fn create_wallet_with_entropy(
 	create_wallet(State(state), Json(req)).await
 }
 
-/// Return availability only; RPC credentials stay on the server.
-async fn platform_node() -> Json<serde_json::Value> {
+// Package IDs are data, never arbitrary hostnames from another app's environment.
+// Umbrel Compose names are scoped to the app. "server" alone is ambiguous when
+// multiple indexers coexist, and their published LAN ports differ from port 50001.
+fn package_indexers(startos: &str, umbrel: &str) -> Vec<(&'static str, String)> {
+	for id in ["fulcrum", "fulcrum-pruned", "electrs", "electrs-pruned"] {
+		if startos == id {
+			return vec![(id, format!("tcp://{id}.startos:50001"))];
+		}
+	}
+	["paulscode-fulcrum-pruned", "paulscode-electrs-pruned", "kilombino-electrs-pruned"]
+		.into_iter().filter(|id| umbrel.split(',').any(|entry| entry == *id))
+		.map(|id| (id, format!("tcp://{id}_server_1:50001"))).collect()
+}
+
+#[derive(serde::Deserialize)]
+struct PlatformQuery {
+	check: Option<String>,
+}
+
+/// Report local choices without touching an indexer until the user selects it.
+/// Verify the selected chain before the UI submits any wallet creation request.
+async fn platform_node(Query(query): Query<PlatformQuery>) -> Json<serde_json::Value> {
+	let startos = std::env::var("PAPERCLIP_STARTOS_INDEXER").unwrap_or_default();
+	let umbrel = std::env::var("PAPERCLIP_UMBREL_INDEXERS").unwrap_or_default();
+	let indexers = package_indexers(&startos, &umbrel);
+	if let Some(check) = query.check {
+		let mut ready = false;
+		#[cfg(feature = "web-ui")]
+		if let Some((_, url)) = indexers.iter().find(|(id, _)| *id == check) {
+			let connection = bark::electrum::Electrum::connect(url.clone(), None, None, bitcoin::Network::Bitcoin);
+			ready = matches!(tokio::time::timeout(Duration::from_secs(8), connection).await, Ok(Ok(_)));
+		}
+		return Json(serde_json::json!({"ready": ready}));
+	}
 	let available = std::env::var("PAPERCLIP_PLATFORM_CONNECTION")
 		.ok().is_some_and(|path| std::path::Path::new(&path).is_file());
-	Json(serde_json::json!({"available": available}))
+	let indexers = indexers.into_iter().collect::<std::collections::BTreeMap<_, _>>();
+	Json(serde_json::json!({"available": available, "preferred": indexers.get_key_value(startos.as_str()).map(|(id, _)| id), "indexers": indexers}))
+}
+
+#[test]
+fn package_indexers_are_isolated_and_allowlisted() {
+	let both = "paulscode-electrs-pruned,paulscode-fulcrum-pruned,kilombino-electrs-pruned,paulscode-electrs-pruned";
+	let options = package_indexers("", both);
+	assert_eq!(options.len(), 3);
+	assert_eq!(options[0].1, "tcp://paulscode-fulcrum-pruned_server_1:50001");
+	assert_eq!(options[1].1, "tcp://paulscode-electrs-pruned_server_1:50001");
+	assert_eq!(options[2].1, "tcp://kilombino-electrs-pruned_server_1:50001");
+	for id in ["electrs", "electrs-pruned", "fulcrum", "fulcrum-pruned"] {
+		assert_eq!(package_indexers(id, both), vec![(id, format!("tcp://{id}.startos:50001"))]);
+	}
+	assert!(package_indexers("other", "bitcoin,fulcrum,paulscode-electrs-pruned.example").is_empty());
 }
 
 async fn creation_options() -> Json<serde_json::Value> {

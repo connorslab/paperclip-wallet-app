@@ -195,6 +195,7 @@ internal fun CoinjoinPage(model: CoinjoinModel, walletID: String, mainnet: Boole
 	}
 	Text("Coins", style = MaterialTheme.typography.titleMedium)
 	for (coin in state.snapshot.rows("coins")) {
+		coin.miningRewardStatus()?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 		OutlinedButton(
 			onClick = {
 				transfer = coin

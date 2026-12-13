@@ -3,25 +3,53 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 (async()=>{
  const browser=await chromium.launch({headless:true,...(process.env.BROWSER_CHANNEL?{channel:process.env.BROWSER_CHANNEL}:{})});
  try {
-  for(const width of [390,1280]) for(const installed of [true,false]) {
+  for(const width of [390,1280]) for(const source of [true,false,'umbrel','fulcrum','fulcrum-pruned','electrs','electrs-pruned']) {
+   const umbrel = source === 'umbrel';
+   const installed = source === true || umbrel;
+   const apps = ['paulscode-fulcrum-pruned','paulscode-electrs-pruned','kilombino-electrs-pruned'];
+   const checks = [];
+   const indexer = !umbrel && typeof source === 'string' ? source : undefined;
    const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    await page.route('http://wallet.test/**',async route=>{
     const url=new URL(route.request().url());
     if(url.pathname.startsWith('/api/')) {
      assert.equal(route.request().method(),'GET','Setup inspection must not create a wallet or send payments');
-     const value=url.pathname==='/api/v1/wallet'?{fingerprint:null}:url.pathname==='/api/config'?{arkServer:installed?'https://ark.paperclippool.xyz':'https://operator.example'}:url.pathname==='/api/v1/wallet/platform-node'?{available:installed}:{};
+     if (url.pathname === '/api/v1/wallet/platform-node' && url.search) {
+       checks.push(url.searchParams.get('check'));
+       return route.fulfill({json:{ready:checks.length > 1}});
+     }
+     const indexers = umbrel ? Object.fromEntries(apps.map(id=>[id,'tcp://'+id+'_server_1:50001'])) :
+       indexer ? {[indexer]:'tcp://'+indexer+'.startos:50001'} : {};
+     indexers.unrelated = 'tcp://other.test:50001';
+     const value=url.pathname==='/api/v1/wallet'?{fingerprint:null}:url.pathname==='/api/config'?{arkServer:installed?'https://ark.paperclippool.xyz'+(umbrel?'/':''):'https://operator.example'}:url.pathname==='/api/v1/wallet/platform-node'?{available:installed,indexers,preferred:indexer}:{};
      return route.fulfill({json:value});
     }
     const file=path.join(__dirname,'../web',url.pathname==='/'?'index.html':url.pathname.slice(1));
-    return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'image/jpeg'});
+    return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':file.endsWith('.svg')?'image/svg+xml':'image/jpeg'});
    });
    await page.goto('http://wallet.test/');
    await page.locator('#token').fill('test-token');
    await page.getByRole('button',{name:'Unlock wallet',exact:true}).click();
    await page.locator('#setup').waitFor({state:'visible'});
-   await page.waitForFunction(()=>document.querySelector('#setup-backend').value===document.querySelector('#setup-installed').disabled.toString().replace('true','manual').replace('false','installed'));
-   assert.equal(await page.locator('#setup-asp').inputValue(),installed?'https://ark.paperclippool.xyz':'https://operator.example');
+   assert.equal(await page.locator('#setup-backend').inputValue(),indexer || (installed ? 'installed' : 'manual'));
+   assert.equal(await page.locator('#setup-asp').inputValue(),installed?'https://ark.paperclip-xbt.xyz':'https://operator.example');
+   assert.equal(await page.locator('#setup-backend [value=unrelated]').count(),0);
+   if (umbrel) assert.equal(await page.evaluate(()=>setupChainSource()),'platform');
+   for (const id of (umbrel ? apps : indexer ? [indexer] : [])) {
+     await page.selectOption('#setup-backend',id);
+     assert.deepEqual(await page.evaluate(()=>setupChainSource()), {
+       electrum:{url:'tcp://'+id+(umbrel ? '_server_1' : '.startos')+':50001',certificate_sha256:null,use_tor:false}
+     });
+     assert(await page.locator('#setup-network').isDisabled());
+     assert(await page.locator('#setup-rpc').isHidden());
+     assert(await page.locator('#setup-local-help').isVisible());
+     assert.equal(checks.length,0);
+     await assert.rejects(page.evaluate(id=>verifyLocalSource(id),id), /No wallet was created/);
+     await page.evaluate(id=>verifyLocalSource(id),id);
+     assert.deepEqual(checks.splice(0),[id,id]);
+   }
+   if(process.env.SCREENSHOT_DIR && (umbrel || indexer==='fulcrum')) await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,'setup-'+source+'-'+width+'.png'),fullPage:true});
    await page.locator('#setup-asp').fill('https://custom.example');
    await page.locator('#setup-backend').selectOption('manual');
    assert.equal(await page.locator('#setup-asp').inputValue(),'https://custom.example');

@@ -24,6 +24,8 @@ data class WalletState(
 	val error: String? = null,
 	val phrase: String = "",
 	val chain: Long? = null,
+	val confirmed: Long? = null,
+	val immature: Long = 0,
 	val ark: Long? = null,
 	val reviewIssue: JSONObject? = null,
 	val activityRecords: List<WalletActivity> = emptyList(),
@@ -108,9 +110,9 @@ class WalletModel internal constructor(
 			)
 		}
 		if (present) {
-			val chain = engine.open().getLong("total_sat")
+			val chain = engine.open()
 			val pending = engine.pending()
-			change { it.copy(chain = chain, result = pending) }
+			change { it.copy(chain = chain.getLong("total_sat"), confirmed = chain.optLong("confirmed_sat"), immature = chain.optLong("immature_sat"), result = pending) }
 		}
 	}
 
@@ -145,7 +147,7 @@ class WalletModel internal constructor(
 			val profiles = engine.profiles()
 			val id = engine.activeID() ?: ""
 			val network = engine.network() ?: mutable.value.network
-			val chain = if (id.isEmpty()) null else engine.open().getLong("total_sat")
+			val chain = if (id.isEmpty()) null else engine.open()
 			change {
 				it.copy(
 					profiles = profiles,
@@ -154,7 +156,7 @@ class WalletModel internal constructor(
 					hardwareBoardSourceID = null,
 					hasWallet = profiles.isNotEmpty(),
 					network = network,
-					chain = chain,
+					chain = chain?.getLong("total_sat"), confirmed = chain?.optLong("confirmed_sat"), immature = chain?.optLong("immature_sat") ?: 0,
 					ark = null,
 					connected = false,
 					review = null,
@@ -178,7 +180,7 @@ class WalletModel internal constructor(
 			it.copy(
 				hasWallet = true,
 				phrase = "",
-				chain = 0,
+				chain = 0, confirmed = 0, immature = 0,
 				ark = null,
 				profiles = profiles,
 				activeID = id,
@@ -210,7 +212,7 @@ class WalletModel internal constructor(
 				recoveryNotices = emptyList(), recoveryMessage = "", recoveryNodeReview = null,
 				hardwareBoardSourceID = boardingSourceID,
 				network = selection.network,
-				chain = selection.balance,
+				chain = selection.balance, confirmed = selection.confirmed, immature = selection.immature,
 				ark = null,
 				connected = false,
 				connection = selection.connection,
@@ -246,7 +248,7 @@ class WalletModel internal constructor(
 				hardwareBoardSourceID = null,
 				hasWallet = true,
 				phrase = "",
-				chain = 0,
+				chain = 0, confirmed = 0, immature = 0,
 				ark = null,
 				connected = false,
 				review = null,
@@ -283,7 +285,7 @@ class WalletModel internal constructor(
 					hardwareBoardSourceID = null,
 					hasWallet = true,
 					phrase = "",
-					chain = 0,
+					chain = 0, confirmed = 0, immature = 0,
 					ark = null,
 					connected = false,
 					review = null,
@@ -368,6 +370,8 @@ class WalletModel internal constructor(
 				review = null,
 				connected = if (op == "select_onchain_account") false else it.connected,
 				chain = if (op == "select_onchain_account") null else it.chain,
+				confirmed = if (op == "select_onchain_account") null else it.confirmed,
+				immature = if (op == "select_onchain_account") 0 else it.immature,
 			)
 		}
 	}
@@ -431,14 +435,14 @@ class WalletModel internal constructor(
 	private suspend fun refresh() {
 		engine.call("sync_onchain")
 		val chain = engine.call("overview_onchain")
-		change { it.copy(chain = chain.getLong("total_sat")) }
+		change { it.copy(chain = chain.getLong("total_sat"), confirmed = chain.optLong("confirmed_sat"), immature = chain.optLong("immature_sat")) }
 		val activity = engine.call("activity")
 		val rows = mutableListOf<String>()
 		val onchain = activity.getJSONArray("onchain")
 		for (i in 0 until onchain.length()) {
 			val tx = onchain.getJSONObject(i)
 			rows +=
-				"${if (tx.getBoolean("confirmed")) "Confirmed" else "Pending"} · ${tx.getLong("change_sat")} sats\n${tx.getString("txid")}"
+				"${tx.miningRewardStatus() ?: if (tx.getBoolean("confirmed")) "Confirmed" else "Pending"} · ${tx.getLong("change_sat")} sats\n${tx.getString("txid")}"
 			val pending = mutable.value.result
 			if (tx.getBoolean("confirmed") && pending?.optString("txid") == tx.getString("txid")) {
 				val confirmed = JSONObject(pending.toString()).put("state", "completed")
@@ -777,7 +781,7 @@ class WalletModel internal constructor(
 		} finally {
 			bytes.fill(0)
 		}
-		val chain = engine.open().getLong("total_sat")
+		val chain = engine.open()
 		val network = checkNotNull(engine.network())
 		val profiles = engine.profiles()
 		val id = engine.activeID() ?: ""
@@ -787,7 +791,7 @@ class WalletModel internal constructor(
 			it.copy(
 				hasWallet = true,
 				phrase = "",
-				chain = chain,
+				chain = chain.getLong("total_sat"), confirmed = chain.optLong("confirmed_sat"), immature = chain.optLong("immature_sat"),
 				network = network,
 				profiles = profiles,
 				activeID = id,
@@ -829,4 +833,13 @@ class WalletModel internal constructor(
 			}
 		}
 	}
+}
+
+internal fun JSONObject.miningRewardStatus(): String? {
+	val wait = optJSONObject("immature") ?: return null
+	val blocks = wait.optLong("blocks_remaining")
+	if (blocks <= 0) return null
+	val label = if (wait.optBoolean("extended")) "Immature · Extended CBM" else "Immature mining reward"
+	val unit = if (blocks == 1L) "block" else "blocks"
+	return "$label · $blocks $unit left"
 }

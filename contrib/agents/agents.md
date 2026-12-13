@@ -1,12 +1,6 @@
-## Before You Start
+# Paperclip Wallet
 
-**Check the nix flake is loaded before writing any code.**
-
-Run `which captaind` or `echo $IN_NIX_SHELL`. If the flake isn't loaded, remind the user:
-
-> "Please restart in a shell with the nix flake loaded (`nix develop` or direnv)."
-
-Do not write code until the environment is confirmed.
+Use the native toolchain for the target platform. Read the test guide below before you change a wallet flow.
 
 ## Skills
 
@@ -44,15 +38,8 @@ scope.
 
 ## Testing
 
-**Never run integration tests with `cargo test` directly.** They require environment variables set by `just`.
-
-```bash
-just checks      # Pre-commit: style checks + cargo check
-just unit        # Unit tests
-just unit <name> # Specific unit test
-just int         # Integration tests (bitcoind backend)
-just int <name>  # Specific integration test
-```
+Use the [Paperclip test guide](skills/running-and-debugging-tests.md).
+Match the checks to the affected platform and wallet flows.
 
 ## Code Style
 

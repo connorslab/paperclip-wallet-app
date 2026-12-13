@@ -199,7 +199,7 @@ import LocalAuthentication
         }
         activity += (result["onchain"] as? [[String: Any]] ?? []).map { item in
             ActivityItem(id: "\(item["txid"] ?? UUID().uuidString)", title: "On-chain",
-                status: item["confirmed"] as? Bool == true ? "Confirmed" : "Pending",
+                status: miningRewardStatus(item) ?? (item["confirmed"] as? Bool == true ? "Confirmed" : "Pending"),
                 amountSat: (item["change_sat"] as? NSNumber)?.int64Value ?? 0, detail: "\(item["txid"] ?? "")", date: ActivityItem.unixDate((item["timestamp"] as? NSNumber)?.doubleValue))
         }
         return ActivityItem.newestFirst(activity)
@@ -221,4 +221,11 @@ import LocalAuthentication
             unlocked = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your Paperclip wallet")
         } catch { self.error = "Unlock with Face ID, Touch ID, or your device passcode." }
     }
+}
+
+func miningRewardStatus(_ row: [String: Any]) -> String? {
+    guard let wait = row["immature"] as? [String: Any],
+          let blocks = wait["blocks_remaining"] as? Int, blocks > 0 else { return nil }
+    let label = wait["extended"] as? Bool == true ? "Immature · Extended CBM" : "Immature mining reward"
+    return "\(label) · \(blocks) \(blocks == 1 ? "block" : "blocks") left"
 }

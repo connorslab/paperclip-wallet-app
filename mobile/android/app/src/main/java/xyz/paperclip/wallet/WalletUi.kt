@@ -686,6 +686,10 @@ private fun Dashboard(s: WalletState, model: WalletModel, navigate: (String) -> 
 	}, secondary = {
 	CardBlock("Balances") {
 		BalanceRow("On-chain", if (hidden) "••••" else s.chain?.let { sats(it) } ?: "Not synced")
+		if (s.immature > 0) {
+			BalanceRow("Immature mining rewards", if (hidden) "••••" else sats(s.immature))
+			Text("Locked until coinbase maturity (CBM). Check Activity for remaining blocks.", style = MaterialTheme.typography.bodySmall)
+		}
 		if (kind == "hot") {
 			HorizontalDivider()
 			BalanceRow("Ark", if (hidden) "••••" else s.ark?.let { sats(it) } ?: "Not synced")
@@ -950,7 +954,7 @@ internal fun Send(s: WalletState, model: WalletModel, initialDestination: String
 		QrScanner(onClose = { scanning = false }) { frame ->
 			val request = PaymentInput.scan(frame)
 			destination = request.destination
-			request.amount?.let { amount = unit.input(it) }
+			amount = request.amount?.let { unit.input(it) }.orEmpty()
 			true
 		}
 	val focus = LocalFocusManager.current
@@ -1041,8 +1045,8 @@ internal fun Send(s: WalletState, model: WalletModel, initialDestination: String
 				Text("Pay from", style = MaterialTheme.typography.labelLarge)
 				Choices(listOf("Ark", "On-chain"), source, enabled = !s.busy) { source = it }
 				BalanceRow(
-					"Balance",
-					(if (source == "Ark") s.ark else s.chain)?.let { sats(it) } ?: "Not synced",
+					if (source == "Ark") "Balance" else "Confirmed on-chain",
+					(if (source == "Ark") s.ark else s.confirmed)?.let { sats(it) } ?: "Not synced",
 				)
 				HorizontalDivider()
 				OwnedWalletDestination(s, destination) { destination = it }

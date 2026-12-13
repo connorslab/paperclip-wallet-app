@@ -24,7 +24,7 @@
     $('node-connect').reset(); $('node-pay').reset(); $('node-receive').reset(); $('node-credential').required = true; $('node-credential').placeholder = '';
     $('node-credential').value = ''; $('node-content').hidden = true; $('node-setup').open = true;
     $('node-recovery').open = false;
-    $('node-title').textContent = 'Your Lightning node'; $('node-status').textContent = 'Connect your node to get started.';
+    $('node-title').textContent = 'Connect a node'; $('node-status').textContent = 'Connect your node to get started.';
     PaperclipReceive.clear('node-request'); $('node-request').textContent = ''; $('node-copy').hidden = true; $('node-payments').replaceChildren();
     $('node-balance').textContent = 'Not checked'; $('node-balance-detail').textContent = '';
     document.querySelectorAll('[data-screen=node] button').forEach(button => { button.disabled = false; });
@@ -152,7 +152,11 @@
       const review = await api('remote-node/request', {operation:'prepare',destination,maximum_fee_sat:fee,amount_sat:entered});
       if (!current(context)) return;
       if (!hash(review.request_id) || !hash(review.payment_hash) || review.node_id !== saved.node_id || review.maximum_fee_sat !== fee || fee > 1000000 || !integer(review.amount_msat) || !integer(review.maximum_total_msat) || BigInt(review.amount_msat) <= 0n || BigInt(review.maximum_total_msat) !== BigInt(review.amount_msat) + BigInt(fee) * 1000n || (entered !== null && BigInt(review.amount_msat) !== BigInt(entered) * 1000n)) throw new Error('Invalid payment review. Nothing was sent.');
-      const approved = await PaperclipReview.ask('Pay from ' + $('node-title').textContent + '\n\nRecipient receives: ' + satsText(review.amount_msat) + '\nMaximum routing fee: ' + fee.toLocaleString() + ' sats\nMaximum total: ' + satsText(review.maximum_total_msat) + '\n\nPayment hash: ' + review.payment_hash);
+      const approved = await PaperclipReview.payment({
+        title:'Review Lightning payment', route:paymentRoute($('node-title').textContent), amount:satsText(review.amount_msat),
+        costs:[['Maximum routing fee',satText(fee)], ['Maximum total',satsText(review.maximum_total_msat)]],
+        references:[['Payment hash',review.payment_hash]]
+      });
       if (!approved || !current(context)) { if (current(context)) $('node-status').textContent = 'Payment cancelled. Nothing was sent.'; return; }
       $('node-status').textContent = 'Submitting once. Keep this page open while the node responds…';
       try {

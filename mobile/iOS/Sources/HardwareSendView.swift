@@ -97,8 +97,8 @@ struct HardwareSendView: View {
             .sheet(isPresented: $showingQR) { NavigationStack { SigningQRDisplay(frames: frames) } }
             .fullScreenCover(isPresented: $scanningDestination) { QRScannerView { scanned in
                 do {
-                    let request = try PaymentInput.scanned(scanned); sendMax = false; destination = request.destination
-                    if let sats = request.amountSat { amount = unit.input(sats) }
+                    let request = try PaymentInput.onchainRecipient(scanned); sendMax = false; destination = request.destination
+                    amount = request.amountSat.map { unit.input($0) } ?? ""
                 } catch { status = error.localizedDescription }
             } }
             .fullScreenCover(isPresented: $scanningSignature) {

@@ -5,6 +5,17 @@ import org.junit.Test
 
 class PaymentInputTest {
 	@Test
+	fun onchainRecipientScan() {
+		val address = "bcrt1q" + "x".repeat(38)
+		val uri = "bitcoin:$address?amount=0.00000001"
+		assertEquals(1L, PaymentInput.onchainRecipient(uri).amount)
+		assertEquals(address, PaymentInput.onchainRecipient(address, sweep = true).destination)
+		assertThrows(Exception::class.java) { PaymentInput.onchainRecipient(uri, sweep = true) }
+		for (invalid in listOf("lightning:$address", "lnbc100u1example", "https://example.org", "$uri&amount=1", "ark1abc"))
+			assertThrows(Exception::class.java) { PaymentInput.onchainRecipient(invalid) }
+	}
+
+	@Test
 	fun scannerExtractsAmountWithoutFloatingPointRounding() {
 		val request = PaymentInput.scan("bitcoin:bc1qfixture?amount=0.00000001&label=Example")
 		assertEquals("bc1qfixture", request.destination)

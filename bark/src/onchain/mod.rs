@@ -20,6 +20,17 @@
 mod bdk;
 
 #[cfg(feature = "onchain-bdk")]
+mod maturity;
+
+/// Unspent mining reward with a remaining block wait at this wallet tip.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct Maturity {
+	pub extended: bool,
+	pub spend_height: u32,
+	pub blocks_remaining: u32,
+}
+
+#[cfg(feature = "onchain-bdk")]
 pub mod message;
 
 #[cfg(feature = "onchain-bdk")]
@@ -55,6 +66,7 @@ use crate::chain::ChainSource;
 /// Summary of a wallet transaction produced by [OnchainWallet::list_transaction_infos].
 #[derive(Debug, Clone)]
 pub struct WalletTxInfo {
+	pub immature: Option<Maturity>,
 	pub txid: Txid,
 	pub tx: Arc<Transaction>,
 	/// Total fee paid by the transaction, when computable. `None` for inbound or
