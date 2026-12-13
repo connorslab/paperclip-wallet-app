@@ -31,7 +31,7 @@ window.PaperclipFeeReplacement = {
         }
         output.textContent = '';
         if (!await PaperclipReview.payment({
-          title:'Review fee increase', route:paymentRoute('On-chain'), amount:satText(review.additional_fee_sat), label:'Additional debit',
+          title:'Review fee increase', route:paymentRoute('On-chain'), amount:satText(review.additional_fee_sat), xbtSats:review.additional_fee_sat, label:'Additional debit',
           costs:[['Original fee',satText(review.old_fee_sat)],['Additional debit',satText(review.additional_fee_sat)],['New total fee',satText(review.new_fee_sat)]],
           references:review.recipients.map(r => [satText(r.amount_sat) + ' to',r.address]),
           notice:'Recipients and amounts stay the same. Confirmation is still required.'

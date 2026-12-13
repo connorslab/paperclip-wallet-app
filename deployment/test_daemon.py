@@ -65,6 +65,15 @@ with tempfile.TemporaryDirectory(prefix='paperclip-platform-') as temporary:
                 raise AssertionError('Local node settings were accessible before unlock')
             except HTTPError as error:
                 assert error.code == 401, error.code
+            # An empty server must never contact the price service.
+            for authenticated, expected in [(False, 401), (True, 404)]:
+                try:
+                    request('/api/xbt-usd', authenticated=authenticated)
+                except HTTPError as error:
+                    assert error.code == expected, error.code
+                else:
+                    raise AssertionError('Unexpected price access before wallet setup')
+            assert b'/api/xbt-usd' in request('/usd.js', authenticated=False)
             assert b'id="create-wallet"' in request('/', authenticated=False)
             assert b'id="transaction-result"' in request('/', authenticated=False)
             assert b'id="wallet-readiness"' in request('/', authenticated=False)

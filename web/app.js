@@ -65,6 +65,9 @@ async function updateBalances(sessionToken) {
   $('ark-balance').textContent = hasArkBalance ? balance.spendable_sat.toLocaleString() : 'Unavailable';
   $('chain-balance').textContent = hasChainBalance ? chain.confirmed_sat.toLocaleString() : 'Unavailable';
   $('payment-balance').textContent = hasChainBalance ? chain.confirmed_sat.toLocaleString() + ' sats' : 'Unavailable';
+  globalThis.PaperclipUSD?.set($('chain-balance').parentElement,hasChainBalance ? chain.confirmed_sat : null);
+  globalThis.PaperclipUSD?.set($('ark-balance').parentElement,hasArkBalance ? balance.spendable_sat : null);
+  globalThis.PaperclipUSD?.set($('payment-balance').parentElement,hasChainBalance ? chain.confirmed_sat : null);
   $('chain-unit').hidden = !hasChainBalance;
   $('ark-unit').hidden = !hasArkBalance;
   $('chain-immature').textContent = hasChainBalance ? rewardBalance(chain.immature_sat) : '';
@@ -120,6 +123,7 @@ async function connectWallet() {
     if (!session || token !== session) return;
     $('setup').hidden = true; $('login').hidden = true; $('wallet').hidden = false;
     $('ark-balance').textContent = 'Loading\u2026'; $('chain-balance').textContent = 'Loading\u2026';
+    globalThis.PaperclipUSD?.refresh();
     $('submission-warning').hidden = !uncertainMutation;
     if (submissionJournal && !globalThis.PaperclipAccounts?.selectedId) await syncSubmissions();
     if ($('remember-session').checked) sessionWrite('paperclip.session', token);
@@ -345,11 +349,11 @@ $('send').addEventListener('submit', event => { event.preventDefault(); run(even
   }
   const costs = [['Recovery reserve', satText(quote.recovery_reserve_sat)],
     ['Service fee', satText(quote.service_fee_sat)], ['Estimated remaining balance', satText(quote.remaining_spendable_sat)],
-    ['Total balance reduction', satText(quote.total_debit_sat)]];
-  $('ark-estimate-values').textContent = [['Recipient receives', satText(amount)], ...costs].map(parts => parts.join(': ')).join('\n');
+    ['Total balance reduction', satText(quote.total_debit_sat),quote.total_debit_sat]];
+  $('ark-estimate-values').textContent = [['Recipient receives', satText(amount)], ...costs].map(([key,value]) => key+': '+value).join('\n');
   $('ark-estimate').hidden = false;
   if (!await PaperclipReview.payment({
-    title:'Review Ark transfer', route:paymentRoute('Ark', maximum), amount:satText(amount), costs,
+    title:'Review Ark transfer', route:paymentRoute('Ark', maximum), amount:satText(amount), xbtSats:amount, costs,
     references:[['Ark address', destination]],
     notice:'Recovery allocations are not separately refundable. They are not miner fees unless recovery transactions confirm. Refresh does not refund prior allocations.'
   })) {
@@ -359,7 +363,7 @@ $('send').addEventListener('submit', event => { event.preventDefault(); run(even
   status('Submitting once. If the connection fails, check history before trying again.');
   const result = await mutate('wallet/send', {destination, amount_sat: amount, max_total_sat: quote.total_debit_sat});
   if(!currentWallet(context))return;
-  $('destination').value = ''; $('amount').value = ''; $('ark-max').checked=false;$('ark-max').onchange();
+  $('destination').value = ''; $('amount').value = ''; $('ark-max').checked=false;$('ark-max').onchange(); globalThis.PaperclipUSD?.drafts();
   if (result?.state === 'successful') transactionResult('success', 'Transfer completed', 'Your Ark transfer is recorded as successful.');
   else transactionResult(result?.state === 'failed' || result?.state === 'canceled' ? 'failed' : 'pending', 'Check transfer status', 'The wallet recorded your request. Open Activity for its current outcome.', String(result?.movement_id ?? ''));
   void update().catch(() => {});
@@ -550,15 +554,15 @@ $('chain-send').onsubmit = event => { event.preventDefault(); run(event.submitte
   if (quote.destination !== destination || !Number.isSafeInteger(amount) || amount<=0 || (!maximum&&amount!==entered) || (maximum&&quote.send_max!==true) || !/^[0-9a-f]{64}$/.test(quote.request_id) ||
       !Number.isSafeInteger(quote.fee_sat) || quote.fee_sat < 0 || !Number.isSafeInteger(quote.total_sat) || quote.total_sat !== amount + quote.fee_sat) throw new Error('Could not verify the complete payment cost. No payment was sent.');
   if (!await PaperclipReview.payment({
-    title:'Review on-chain payment', route:paymentRoute('On-chain', maximum), amount:satText(amount),
-    costs:[['Network fee', satText(quote.fee_sat)], ['Total debit', satText(quote.total_sat)]],
+    title:'Review on-chain payment', route:paymentRoute('On-chain', maximum), amount:satText(amount), xbtSats:amount,
+    costs:[['Network fee', satText(quote.fee_sat)], ['Total debit', satText(quote.total_sat),quote.total_sat]],
     references:[['Recipient address', destination]], notice:'Check the entire address before confirming.'
   })) return;
   if (!unchanged()) throw new Error('Payment changed. Review again.');
   const result = await mutate('onchain/send/commit', {request_id: quote.request_id, total_sat: quote.total_sat});
   if (!currentWallet(context)) return;
   $('chain-result').textContent = result.txid;
-  $('chain-destination').value = ''; $('chain-amount').value = '';
+  $('chain-destination').value = ''; $('chain-amount').value = ''; globalThis.PaperclipUSD?.drafts();
   $('chain-max').checked=false;$('chain-max').onchange();
   const submitted = result.state === 'submitted';
   transactionResult('pending', submitted ? 'Transaction submitted' : 'Broadcast not confirmed', submitted ? 'Waiting for confirmation on the XBT network. Do not send it again.' : 'The signed transaction is saved. Check its status before another action.', result.txid);
@@ -575,8 +579,8 @@ $('ln-pay').onsubmit = event => { event.preventDefault(); run(event.submitter, a
   if (![quote.gross_amount_sat, quote.fee_sat, quote.net_amount_sat].every(Number.isSafeInteger) || quote.net_amount_sat <= 0 || (amount !== null && quote.net_amount_sat !== amount) || quote.fee_sat < 0 || quote.gross_amount_sat !== quote.net_amount_sat + quote.fee_sat) throw new Error('Invalid Lightning estimate. No payment was sent.');
   if (!unchanged() || !token || token !== paymentSession || $('wallet').hidden || destination !== $('ln-destination').value.trim() || amount !== sats('ln-amount', true)) throw new Error('Payment details changed. Review them again. No payment was sent.');
   if (!await PaperclipReview.payment({
-    title:'Review Lightning payment', route:paymentRoute('Ark Lightning'), amount:satText(quote.net_amount_sat),
-    costs:[['Service fees and recovery reserves', satText(quote.fee_sat)], ['Maximum total', satText(quote.gross_amount_sat)]],
+    title:'Review Lightning payment', route:paymentRoute('Ark Lightning'), amount:satText(quote.net_amount_sat), xbtSats:quote.net_amount_sat,
+    costs:[['Service fees and recovery reserves', satText(quote.fee_sat)], ['Maximum total', satText(quote.gross_amount_sat),quote.gross_amount_sat]],
     references:[['Payment request', destination]],
     notice:'If the cost increases, you will need to review it again. Failed payments may also consume refund reserves.'
   })) return;
@@ -587,7 +591,7 @@ $('ln-pay').onsubmit = event => { event.preventDefault(); run(event.submitter, a
   paymentSummary('Submitted', 'Payment submitted once. Check Sent status before trying again.');
   transactionResult('pending', 'Payment submitted', 'Check Sent status to confirm whether the Lightning payment succeeded. Do not send it again.', result.payment_hash);
   if (result.payment_hash) { $('ln-identifier').value = result.payment_hash; $('ln-direction').value = 'sends'; }
-  $('ln-destination').value = ''; $('ln-amount').value = '';
+  $('ln-destination').value = ''; $('ln-amount').value = ''; globalThis.PaperclipUSD?.drafts();
   status('Payment submitted. Check its status before making another payment.');
 }); };
 let receiveDraftVersion = 0;
@@ -665,7 +669,7 @@ $('lock').onclick = () => {
   for (const id of ['ln-offer-output', 'ln-invoice', 'ln-result', 'chain-result', 'history', 'ark-balance', 'chain-balance']) $(id).textContent = '';
   for (const id of ['offer-description', 'offer-amount', 'ln-destination', 'ln-amount', 'ln-receive-amount', 'ln-description', 'ln-identifier', 'chain-destination', 'chain-amount']) $(id).value = '';
   $('chain-max').checked=false;$('chain-max').onchange();
-  $('ark-max').checked=false;$('ark-max').onchange();
+  $('ark-max').checked=false;$('ark-max').onchange(); globalThis.PaperclipUSD?.drafts();
 };
 $('deposit').onclick = event => run(event.target, async () => {
   const receiveSession = token;
@@ -690,10 +694,10 @@ $('board').onsubmit = event => { event.preventDefault(); run(event.submitter, as
     throw new Error('Could not verify the complete boarding cost. Nothing was submitted.');
   }
   if (!await PaperclipReview.payment({
-    title:'Review move to Ark', route:paymentRoute('On-chain \u2192 Ark'), amount:satText(quote.net_sat),
+    title:'Review move to Ark', route:paymentRoute('On-chain \u2192 Ark'), amount:satText(quote.net_sat), xbtSats:quote.net_sat,
     label:'Available in Ark after confirmation',
     costs:[['Recovery reserve',satText(quote.reserve_sat)], ['Boarding fee included in reserve',satText(quote.boarding_fee_sat)],
-      ['Network fee',satText(quote.network_fee_sat)], ['Total debit',satText(quote.total_sat)]],
+      ['Network fee',satText(quote.network_fee_sat)], ['Total debit',satText(quote.total_sat),quote.total_sat]],
     notice:'Keep a complete backup. Boarding needs confirmations before the Ark funds become spendable.'
   })) return;
   if (!unchanged()) throw new Error('Wallet or boarding amount changed. Review again.');

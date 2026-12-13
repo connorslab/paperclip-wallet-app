@@ -45,6 +45,7 @@
     clearSigning();
   }
   function clearWalletView() {
+    PaperclipUSD.clear();
     PaperclipLedger.clear();
     $('refresh-state').textContent='';
     $('chain-immature').textContent=$('cold-immature').textContent=$('pending-balance').textContent=$('payment-balance').textContent='';
@@ -196,6 +197,8 @@
     }
     $('cold-immature').textContent=rewardBalance(result.immature_sat);
     $('cold-balance').textContent=result.confirmed_sat.toLocaleString();$('cold-pending').textContent=result.pending_sat.toLocaleString();
+    PaperclipUSD.set($('cold-balance'),result.confirmed_sat);
+    PaperclipUSD.set($('cold-pending'),result.pending_sat);
     lastRelay=result.last_broadcast;history=result.transactions;
     $('cold-relay').textContent=lastRelay?.state==='pending_broadcast'?'Broadcast outcome is uncertain. Check transaction '+lastRelay.txid+' before another payment.':lastRelay?.state==='submitted'?'Transaction submitted. Waiting for confirmation.':'';
     PaperclipActivity.renderQR(history,$('cold-history'));
@@ -258,8 +261,8 @@
     if(boarding&&(![result.net_sat,result.reserve_sat,result.recovery_anchor_sat,result.recovery_miner_fee_sat].every(Number.isSafeInteger)||result.net_sat<=0||result.reserve_sat<0||result.recovery_anchor_sat<0||result.recovery_miner_fee_sat<0||result.net_sat+result.reserve_sat!==result.amount_sat||result.recovery_anchor_sat+result.recovery_miner_fee_sat!==result.reserve_sat))throw new Error('Invalid Ark recovery review. No signing request was approved.');
     const summary=boarding?'From: '+selected.label+'\nTo: '+(hotProfiles.find(p=>p.id===hotId)?.label||'Main wallet')+' · Ark\n\nFunding address: '+result.destination+'\nBoard amount: '+sats(result.amount_sat)+'\nNetwork fee: '+sats(result.fee_sat)+'\nRecovery reserve: '+sats(result.reserve_sat)+'\nNet Ark amount: '+sats(result.net_sat)+'\nTotal debit: '+sats(result.total_sat)+'\n\nThe receiving hot wallet will control these Ark funds. Back it up before continuing.':selected.label+(maximum?' \u00b7 Send Max':'')+'\n\nRecipient: '+result.destination+'\nAmount: '+sats(result.amount_sat)+'\nNetwork fee: '+sats(result.fee_sat)+'\nTotal debit: '+sats(result.total_sat);
     if(!await (boarding?PaperclipReview.boarding(result,selected.label,hotProfiles.find(p=>p.id===hotId)?.label||'Main wallet'):PaperclipReview.payment({
-      title:'Review signing request', route:paymentRoute(selected.label,maximum), amount:sats(result.amount_sat),
-      costs:[['Network fee',sats(result.fee_sat)],['Total debit',sats(result.total_sat)]],
+      title:'Review signing request', route:paymentRoute(selected.label,maximum), amount:sats(result.amount_sat), xbtSats:result.amount_sat,
+      costs:[['Network fee',sats(result.fee_sat)],['Total debit',sats(result.total_sat),result.total_sat]],
       references:[['Recipient address',destination]], notice:'Next, scan the request with your signer. You will review the signed transaction before broadcast.'
     }))){if(currentWallet(context)&&token)await call('cancel');return;}
     if(!unchanged())throw new Error('Payment changed. Review again.');

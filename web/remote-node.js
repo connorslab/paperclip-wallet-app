@@ -141,6 +141,7 @@
       const sendable = satsText(balance.sendable_msat), receivable = satsText(balance.receivable_msat);
       const local = balance.local_msat == null ? '' : ' · Funds in active channels: ' + satsText(balance.local_msat);
       $('node-title').textContent = result.alias || $('node-title').textContent; $('node-balance').textContent = sendable;
+      PaperclipUSD.set($('node-balance'),Number(balance.sendable_msat)/1000);
       $('node-balance-detail').textContent = balance.active_channels + ' active channels · Receive capacity: ' + receivable + local + '. Channel reserves are excluded from available-to-send funds.';
       $('node-status').textContent = 'Connected · checked just now';
     } catch (error) { if (current(context)) $('node-balance').textContent = 'Unavailable'; throw error; }
@@ -153,8 +154,8 @@
       if (!current(context)) return;
       if (!hash(review.request_id) || !hash(review.payment_hash) || review.node_id !== saved.node_id || review.maximum_fee_sat !== fee || fee > 1000000 || !integer(review.amount_msat) || !integer(review.maximum_total_msat) || BigInt(review.amount_msat) <= 0n || BigInt(review.maximum_total_msat) !== BigInt(review.amount_msat) + BigInt(fee) * 1000n || (entered !== null && BigInt(review.amount_msat) !== BigInt(entered) * 1000n)) throw new Error('Invalid payment review. Nothing was sent.');
       const approved = await PaperclipReview.payment({
-        title:'Review Lightning payment', route:paymentRoute($('node-title').textContent), amount:satsText(review.amount_msat),
-        costs:[['Maximum routing fee',satText(fee)], ['Maximum total',satsText(review.maximum_total_msat)]],
+        title:'Review Lightning payment', route:paymentRoute($('node-title').textContent), amount:satsText(review.amount_msat), xbtSats:Number(review.amount_msat)/1000,
+        costs:[['Maximum routing fee',satText(fee)], ['Maximum total',satsText(review.maximum_total_msat),Number(review.maximum_total_msat)/1000]],
         references:[['Payment hash',review.payment_hash]]
       });
       if (!approved || !current(context)) { if (current(context)) $('node-status').textContent = 'Payment cancelled. Nothing was sent.'; return; }

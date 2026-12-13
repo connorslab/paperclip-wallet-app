@@ -33,14 +33,16 @@ window.PaperclipReview = (() => {
     return node;
   }
   return { ask: message => open(document.createTextNode(message)),
-    payment({title, route, amount, label = 'Recipient receives', costs, references = [], notice}) {
+    payment({title, route, amount, xbtSats, label = 'Recipient receives', costs, references = [], notice}) {
       const content = element('div', '', 'send-review');
       const hero = element('div', '', 'send-total');
       hero.append(element('span', route), element('strong', amount), element('small', label));
+      PaperclipUSD.set(hero,xbtSats);
       const rows = element('dl', '', 'send-breakdown');
-      for (const [name, value] of costs) {
+      for (const [name, value, sats] of costs) {
         const row = element('div', '');
         row.append(element('dt', name + ': '), element('dd', value));
+        PaperclipUSD.set(row.lastElementChild,sats);
         rows.append(row);
       }
       content.append(hero, rows);
@@ -86,6 +88,7 @@ window.PaperclipReview = (() => {
       const content = element('div', '', 'withdrawal-review');
       const amount = element('div', '', 'withdrawal-review-amount');
       amount.append(element('span', 'To your Ark balance'), element('strong', quote.net_sat.toLocaleString() + ' sats'));
+      PaperclipUSD.set(amount,quote.net_sat);
       const details = element('dl', '');
       for (const [label, value] of [['Funding amount', quote.amount_sat], ['Network fee', quote.fee_sat],
           ['Recovery reserve', quote.reserve_sat], ['Total QR wallet debit', quote.total_sat]]) {
@@ -102,6 +105,7 @@ window.PaperclipReview = (() => {
       const content = element('div', '', 'withdrawal-review');
       const amount = element('div', '', 'withdrawal-review-amount');
       amount.append(element('span', 'You receive'), element('strong', quote.net_sat.toLocaleString() + ' sats'));
+      PaperclipUSD.set(amount,quote.net_sat);
       const details = element('dl', '');
       for (const [label, value] of [['Withdrawal fee', quote.fee_sat.toLocaleString() + ' sats'],
           ['Total Ark debit', quote.total_sat.toLocaleString() + ' sats'], ['Selected Ark inputs', String(quote.input_count)]]) {

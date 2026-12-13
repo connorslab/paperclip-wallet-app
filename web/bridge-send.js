@@ -81,6 +81,7 @@
     const row = selected;
     $('bridge-pay-title').textContent = row.verified_settlement ? 'BTC payment settled' : 'Your conversion';
     $('bridge-pay-target').textContent = sats(row.target_msat,'BTC'); $('bridge-pay-funding').textContent = sats(row.funding_msat);
+    PaperclipUSD.set($('bridge-pay-funding'),Number(row.funding_msat)/1000);
     $('bridge-pay-result').textContent = resultText(row); $('bridge-pay-reference').textContent = row.hash;
     $('bridge-pay-deadline').textContent = row.funding && row.funding.state !== 'not_submitted' ? 'This funding request is saved. Closing the page will not send it again.' : expired(row) ? 'This quote is no longer available to fund.' : 'Review and send by ' + new Date(row.expires_at * 1000).toLocaleString();
     $('bridge-pay-rate').textContent = 'Quoted rate: ' + row.rate.toLocaleString() + ' · spread: ' + (row.spread * 100).toLocaleString() + '%';
@@ -157,15 +158,15 @@
       let breakdown, intent, body, endpoint;
       if (method === 'ark') {
         if (review.funding_amount_sat !== row.pay_sat || !Number.isSafeInteger(review.fees_and_reserves_sat) || review.fees_and_reserves_sat < 0 || !whole(review.maximum_total_sat) || review.maximum_total_sat > 2100000000000000 || BigInt(review.maximum_total_sat) !== BigInt(row.pay_sat) + BigInt(review.fees_and_reserves_sat)) throw new Error('The Ark funding review changed. Nothing was submitted.');
-        breakdown = [['Ark funds', row.pay_sat.toLocaleString() + ' XBT sats'],
+        breakdown = [['Ark funds', row.pay_sat.toLocaleString() + ' XBT sats',row.pay_sat],
           ['Fees and recovery reserves',review.fees_and_reserves_sat.toLocaleString() + ' XBT sats'],
-          ['Maximum total',review.maximum_total_sat.toLocaleString() + ' XBT sats']];
+          ['Maximum total',review.maximum_total_sat.toLocaleString() + ' XBT sats',review.maximum_total_sat]];
         intent = {source:'ark',maximum_total_sat:review.maximum_total_sat,state:'unknown'};
         body = {hash:row.hash,request_id:review.request_id,maximum_total_sat:review.maximum_total_sat}; endpoint = 'bridge/fund-ark';
       } else {
         if (review.node_id !== expectedNode || review.amount_msat !== row.funding_msat || review.maximum_fee_sat !== fee || !msat(review.maximum_total_msat) || BigInt(review.maximum_total_msat) !== BigInt(row.funding_msat) + BigInt(fee) * 1000n) throw new Error('The funding review changed. Nothing was submitted.');
-        breakdown = [['Node funds',sats(row.funding_msat)], ['Maximum routing fee',fee.toLocaleString() + ' XBT sats'],
-          ['Maximum total',sats(review.maximum_total_msat)]];
+        breakdown = [['Node funds',sats(row.funding_msat),Number(row.funding_msat)/1000], ['Maximum routing fee',fee.toLocaleString() + ' XBT sats'],
+          ['Maximum total',sats(review.maximum_total_msat),Number(review.maximum_total_msat)/1000]];
         intent = {node_id:expectedNode,maximum_fee_sat:fee,state:'unknown'};
         body = {hash:row.hash,maximum_fee_sat:fee,request_id:review.request_id}; endpoint = 'bridge/fund';
       }

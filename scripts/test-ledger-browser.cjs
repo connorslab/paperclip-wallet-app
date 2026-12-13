@@ -76,19 +76,25 @@ async function check(browser, platform, width) {
   const page = await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'});
   page.setDefaultTimeout(7000);
   const errors = [], writes = [];
-  let invalid = false, extra = [];
+  let invalid = false, extra = [], prices = 0;
+  const mainnet = width !== 390;
   page.on('pageerror',error => errors.push(error.message));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.hostname !== 'wallet.test') return route.abort();
     if (url.pathname.startsWith('/api/')) {
       if (route.request().method() !== 'GET') writes.push(url.pathname);
+      if (url.pathname === '/api/xbt-usd') {
+        prices++;
+        const age = width===320 ? 86400001 : width===840 ? 3600000 : 0;
+        return route.fulfill({json:{price:1000,updated:Date.now()-age}});
+      }
       const responses = {
         '/api/ui-platform':{platform},
         '/api/profiles':{version:1,profiles:[]},
         '/api/v1/hardware/accounts':{accounts:[{id:'a'.repeat(64),label:'Savings',kind:'hardware'},{id:'b'.repeat(64),label:'Watch account',kind:'watch'}]},
         '/api/v1/wallet':{fingerprint:'fixture'},
-        '/api/v1/wallet/identity':{network:'regtest',exit_profile:2,lightning_enabled:true,lightning_debit_limit:true},
+        '/api/v1/wallet/identity':{network:mainnet?'bitcoin':'regtest',exit_profile:2,lightning_enabled:true,lightning_debit_limit:true},
         '/api/v1/wallet/balance':{spendable_sat:68000},
         '/api/v1/onchain/balance':{confirmed_sat:2311500,immature_sat:185000,trusted_pending_sat:0,untrusted_pending_sat:24050},
         '/api/v1/bitcoin/tip':{tip_height:986533},
@@ -120,6 +126,12 @@ async function check(browser, platform, width) {
   assert((await page.locator('#chain-balance').boundingBox()).y < (await page.locator('#ark-balance').boundingBox()).y);
   assert.match(await page.locator('#chain-immature').innerText(), /185,000 sats in immature/);
   assert.match(await page.locator('#ledger-rows').innerText(), /Extended CBM/);
+  const usd=page.locator('.balance-card .usd-estimate:visible');
+  if (width>=840) {
+    await usd.waitFor();
+    assert.equal(await usd.innerText(),width===840?'≈ $23.12 USD · 1h ago':'≈ $23.12 USD');
+    assert.match(await page.locator('.ark-strip').innerText(),/\$0\.68 USD/);
+  } else assert.equal(await usd.count(),0);
   await capture('wallet');
   await page.locator('[data-ledger=coins]').click();
   await page.locator('.inventory-row').first().waitFor();
@@ -189,6 +201,8 @@ async function check(browser, platform, width) {
   }
   await page.locator('#lock').click();
   await page.locator('#login').waitFor();
+  assert.equal(prices,mainnet?1:0);
+  assert.equal(await page.locator('.usd-estimate').count(),0);
   assert.equal(await page.locator('#ledger-rows').textContent(),'');
   assert.deepEqual(writes,[]);
   assert.deepEqual(errors,[]);

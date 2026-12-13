@@ -16,6 +16,8 @@ use bitcoin_ext::rpc::Auth;
 use crate::ServerState;
 use crate::auth::authed_router;
 
+mod price;
+
 /// The bark-web distribution staged by build.rs from the directory the
 /// BARK_WEB_DIST env var pointed at during the build. Empty when the var
 /// was unset, in which case no web UI is served.
@@ -67,6 +69,7 @@ pub(crate) fn attach_web_routes(
 		state,
 		axum::Router::new()
 			.route("/api/config", get(config_handler))
+			.route("/api/xbt-usd", get(price::usd))
 			.route("/api/logs", get(logs_handler)),
 
 	);

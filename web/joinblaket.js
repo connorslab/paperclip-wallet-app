@@ -41,6 +41,7 @@
     $('jam-send-amount').closest('label').hidden = !!sendBond;
     $('jam-send-coinjoin').closest('label').hidden = !!sendBond || !!sendWithdrawal;
     $('jam-send-amount').readOnly = !!sendWithdrawal;
+    PaperclipUSD.drafts();
     $('jam-send-close').disabled = false;
     $('jam-send-prepare').disabled = busy || sendAttempted;
   }
@@ -77,9 +78,11 @@
     $('jam-send-review-title').textContent=terms.bond_outpoint != null?'Review bond withdrawal':terms.bond_locktime == null?'Review jar payment':'Review bond funding';
     $('jam-send-caption').textContent=terms.bond_outpoint != null || terms.bond_locktime == null?'Recipient receives':'Amount to lock';
     $('jam-send-hero').textContent=amount(row.quote.amount_sat);
+    PaperclipUSD.set($('jam-send-hero'),row.quote.amount_sat);
     $('jam-send-costs').replaceChildren();
     for(const [label,value] of [['Payment type',terms.bond_outpoint != null?'Bond withdrawal':terms.bond_locktime != null?'Bond funding':terms.coinjoin?'CoinJoin':'Direct · no CoinJoin'],...(terms.bond_locktime != null?[['Bond unlock date',new Date(terms.bond_locktime*1000).toISOString().slice(0,16).replace('T',' ')+' UTC'],[terms.bond_outpoint ? 'Withdrawal' : 'Lock',terms.bond_outpoint ? 'Withdraws the whole bond less fees; it will no longer support your maker.' : 'Coins cannot be spent before this date; earnings are not guaranteed.']]:[]),['Wallet',wallet],['From',jars.find(jar=>jar.id===sendJar).name],...(terms.coinjoin?[['Maker fees',amount(row.quote.maker_fee_sat)],['Your mining fee',amount(row.quote.mining_fee_sat)],['Participants',row.quote.maker_count+' makers'],['Broadcast','Your Jam node · no RBF']]:[['Mining fee',amount(row.quote.fee_sat)]]),['Total debit',amount(row.quote.total_sat)]]) {
       const group=document.createElement('div'), dt=document.createElement('dt'), dd=document.createElement('dd'); dt.textContent=label;dd.textContent=value;group.append(dt,dd);$('jam-send-costs').append(group);
+      if (label==='Total debit') PaperclipUSD.set(dd,row.quote.total_sat);
     }
     $('jam-send-commit').textContent=terms.bond_outpoint != null?'Withdraw bond':terms.bond_locktime == null?'Send payment':'Fund bond';
     $('jam-send-destination').textContent=sendBond ? 'Selected coins: '+sendBond.points.join(', ') : row.quote.destination;
@@ -613,6 +616,7 @@
       const art = document.createElement('span'); art.className = 'jar-art' + (jar.total_sat > 0 ? ' funded' : ''); art.setAttribute('aria-hidden', 'true');
       const name = document.createElement('strong'); name.textContent = jar.name;
       const balance = document.createElement('span'); balance.textContent = amount(jar.total_sat);
+      PaperclipUSD.set(balance,jar.total_sat);
       const selection = document.createElement('span'); selection.className = 'jar-selection'; selection.textContent = jar.id === selected ? 'Selected' : 'Select jar';
       button.append(art, name, balance, selection); button.onclick = () => { selected = jar.id; clearAddress(); render(); };
       $('jam-jars').append(button);
@@ -625,6 +629,7 @@
       for (const [field, label] of [['confirmed_sat','Confirmed'],['pending_sat','Pending'],['frozen_sat','Frozen'],['bond_sat','Fidelity bonds']]) {
         if (jar[field] === 0 && field !== 'confirmed_sat') continue;
         const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = label; dd.textContent = amount(jar[field]);
+        PaperclipUSD.set(dd,jar[field]);
         $('jam-amounts').append(dt, dd);
       }
     }

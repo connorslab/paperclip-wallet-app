@@ -70,6 +70,18 @@ a payment automatically.
 Lightning uses the connected ASP's service. You do not need to install a local
 Lightning node. Available features depend on the ASP's advertised capabilities.
 
+## USD estimates
+
+On mainnet, the desktop and server wallets show approximate USD equivalents.
+The host requests the public [XBT.live quote](https://xbt.live/api/widget) over
+HTTPS and shares it across open sessions for five minutes. XBT.live can see
+the host’s outgoing IP address. Paperclip sends no wallet identifiers, amounts
+or credentials with this request. Conversions happen in the browser.
+
+Quotes older than 15 minutes show their age. After 24 hours estimates disappear
+until a fresh quote arrives. Check the amounts and fees in sats before approving
+a payment. Price availability has no effect on signing or sending.
+
 ## Keep the wallet online
 
 Automatic VTXO maintenance runs while the wallet service is online, even after

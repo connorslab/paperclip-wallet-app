@@ -913,3 +913,20 @@ dialog::backdrop {background:#060c16b8;backdrop-filter:blur(5px)}
 .inventory-row .reward-detail {color:#ffdcad;font-size:14px;line-height:1.5;margin:0 0 12px}
 @media (max-width:540px) {.ledger-state.immature {max-width:110px;white-space:normal}}
 .activity-state.state-immature {color:#ffce90}
+
+/* Fiat estimates are secondary to the XBT amounts used for review. */
+.usd-estimate:not([hidden]) {
+  display:block; color:var(--muted); font:500 13px/1.45 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums; letter-spacing:normal; overflow-wrap:anywhere;
+}
+.balance-card .balance-value .usd-estimate:not([hidden]) {color:#dfebfa;font-size:16px}
+.wallet-content label>.usd-estimate:not([hidden]),dialog label>.usd-estimate:not([hidden]) {
+  display:inline-block;margin-left:9px;color:#8ae2c6
+}
+.send-total .usd-estimate:not([hidden]),.withdrawal-review-amount .usd-estimate:not([hidden]),
+#jam-send-hero .usd-estimate:not([hidden]) {font-size:16px;color:#dce6f5}
+.send-breakdown .usd-estimate:not([hidden]) {margin-top:3px}
+#jam-jars .usd-estimate:not([hidden]) {font-size:12px}
+@media(max-width:640px) {
+  .balance-card .balance-value .usd-estimate:not([hidden]) {font-size:14px}
+}
