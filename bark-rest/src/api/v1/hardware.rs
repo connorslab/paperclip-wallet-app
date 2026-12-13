@@ -55,6 +55,8 @@ struct Request {
 	#[serde(default)] destination: String,
 	amount_sat: Option<u64>,
 	#[serde(default)] send_max: bool,
+	#[serde(default, deserialize_with = "super::onchain::selected_inputs")]
+	inputs: Option<Vec<bitcoin::OutPoint>>,
 	#[serde(default)] request_id: String,
 	#[serde(default)] signed: String,
 	#[serde(default)] txid: String,
@@ -196,6 +198,7 @@ async fn request(State(state): State<Arc<ServerState>>, Json(request): Json<Requ
 	let _lifecycle = state.wallet_lifecycle.lock().await;
 	let mut accounts = state.hardware.lock().await;
 	response(async {
+		ensure!(request.inputs.is_none() || matches!(request.operation, Operation::Prepare), "Coin selection requires an on-chain payment");
 		let (main, root, network) = context(&state).await?;
 		// Cross-process lock prevents a second wallet server from editing these accounts.
 		let _lock = bark::lock_manager::platform_default(Some(&root), None)?;
@@ -287,7 +290,7 @@ async fn request(State(state): State<Arc<ServerState>>, Json(request): Json<Requ
 				tokio::time::timeout(Duration::from_secs(90), wallet.sync(main.chain())).await.context("Refresh timed out. No signing request was created")??;
 				tokio::time::timeout(Duration::from_secs(15), main.chain().update_fee_rates(main.config().fallback_fee_rate)).await.context("Fee lookup timed out. No signing request was created")??;
 				let fee_rate = main.chain().fee_rates().await.regular;
-				let (mut psbt, amount) = super::onchain::prepare_reviewed_send(&mut wallet, address, amount, fee_rate).await?;
+				let (mut psbt, amount) = super::onchain::prepare_reviewed_send(&mut wallet, address, amount, fee_rate, request.inputs.as_deref()).await?;
 				let amount = amount.to_sat();
 				qr::prepare(&mut psbt)?;
 				ensure!(psbt.serialize().len() <= qr::MAX_TRANSFER, "Transaction is too large for QR signing");
@@ -296,7 +299,7 @@ async fn request(State(state): State<Arc<ServerState>>, Json(request): Json<Requ
 				wallet.persist().await?;
 				let fee = psbt.fee()?.to_sat();
 				let result = json!({"request_id": psbt.unsigned_tx.compute_txid().to_string(), "account": account.id, "destination": request.destination,
-					"amount_sat": amount, "fee_sat": fee, "total_sat": amount.checked_add(fee).context("Amount overflow")?, "send_max": request.send_max, "psbt": STANDARD.encode(psbt.serialize())});
+					"amount_sat": amount, "fee_sat": fee, "total_sat": amount.checked_add(fee).context("Amount overflow")?, "inputs": super::onchain::review_inputs(&psbt), "send_max": request.send_max, "psbt": STANDARD.encode(psbt.serialize())});
 				accounts.pending.insert(directory, Pending { psbt, signed: None, created: Instant::now(), board: None });
 				Ok(result)
 			},
@@ -472,8 +475,8 @@ mod tests {
 		assert_eq!(super::super::onchain::inventory(&wallet).unwrap(), inventory);
 		let recipient = fixtures()[1]["receive_address"].as_str().unwrap().parse::<bitcoin::Address<_>>().unwrap().require_network(Network::Bitcoin).unwrap();
 		let rate = bitcoin::FeeRate::from_sat_per_vb(2).unwrap();
-		assert!(super::super::onchain::prepare_reviewed_send(&mut wallet, own, None, rate).await.is_err());
-		let (mut psbt, amount) = super::super::onchain::prepare_reviewed_send(&mut wallet, recipient.clone(), None, rate).await.unwrap();
+		assert!(super::super::onchain::prepare_reviewed_send(&mut wallet, own, None, rate, None).await.is_err());
+		let (mut psbt, amount) = super::super::onchain::prepare_reviewed_send(&mut wallet, recipient.clone(), None, rate, None).await.unwrap();
 		qr::prepare(&mut psbt).unwrap();
 		assert_eq!(psbt.unsigned_tx.output, vec![bitcoin::TxOut { value: amount, script_pubkey: recipient.script_pubkey() }]);
 		assert_eq!(amount + psbt.fee().unwrap(), Amount::from_sat(100_000));

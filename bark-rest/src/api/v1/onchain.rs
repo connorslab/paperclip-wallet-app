@@ -6,11 +6,11 @@ use anyhow::Context;
 use axum::extract::State;
 use axum::routing::{get, post};
 use axum::{debug_handler, Json, Router};
-use bitcoin::Amount;
+use bitcoin::{Amount, OutPoint};
 use tracing::info;
 use utoipa::OpenApi;
 
-use bark::onchain::bdk_wallet::KeychainKind;
+use bark::onchain::bdk_wallet::{KeychainKind, TxOrdering};
 use bark::onchain::{OnchainWallet, OnchainWalletTrait};
 
 use crate::ServerState;
@@ -63,6 +63,10 @@ pub struct SendReviewRequest {
 	pub destination: String,
 	pub amount_sat: Option<u64>,
 	#[serde(default)] pub send_max: bool,
+	/// Exact confirmed inputs (txid:vout). Omit for automatic coin selection.
+	#[serde(default, deserialize_with = "selected_inputs", skip_serializing_if = "Option::is_none")]
+	#[schema(value_type = Option<Vec<String>>)]
+	pub inputs: Option<Vec<OutPoint>>,
 }
 
 #[utoipa::path(post, path = "/send/prepare", tag = "onchain", request_body = SendReviewRequest,
@@ -79,10 +83,10 @@ async fn send_prepare(State(state): State<Arc<ServerState>>, Json(body): Json<Se
 	let mut guard = onchain.write().await;
 	guard.sync(wallet.chain()).await?;
 	let rate = wallet.chain().fee_rates().await.regular;
-	let (psbt, amount) = prepare_reviewed_send(&mut *guard, address.clone(), requested, rate).await?;
+	let (psbt, amount) = prepare_reviewed_send(&mut *guard, address.clone(), requested, rate, body.inputs.as_deref()).await.badarg("Unable to prepare payment")?;
 	let fee = psbt.fee().context("Unable to calculate payment fee")?.to_sat();
 	let total = amount.to_sat().checked_add(fee).context("Payment total overflow")?;
-	let result = serde_json::json!({"request_id": psbt.unsigned_tx.compute_txid(), "destination": address.to_string(), "amount_sat": amount.to_sat(), "fee_sat": fee, "total_sat": total,"send_max":body.send_max});
+	let result = serde_json::json!({"inputs": review_inputs(&psbt), "request_id": psbt.unsigned_tx.compute_txid(), "destination": address.to_string(), "amount_sat": amount.to_sat(), "fee_sat": fee, "total_sat": total,"send_max":body.send_max});
 	*review = Some(PreparedSend { owner: onchain.clone(), psbt, destination: address, amount, created: std::time::Instant::now() });
 	Ok(Json(result))
 }
@@ -98,20 +102,59 @@ pub(super) fn send_review_amount(amount_sat: Option<u64>, send_max: bool) -> any
 	}
 }
 
+// Only omission means automatic selection. Explicit null must never spend other coins.
+pub(super) fn selected_inputs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<OutPoint>>, D::Error> {
+	<Vec<OutPoint> as serde::Deserialize>::deserialize(d).map(Some)
+}
+
+pub(super) fn review_inputs(psbt: &bitcoin::Psbt) -> Vec<String> {
+	psbt.unsigned_tx.input.iter().map(|i| i.previous_output.to_string()).collect()
+}
+
+fn selected_payment(
+	wallet: &mut OnchainWallet, address: &bitcoin::Address, requested: Option<Amount>,
+	rate: bitcoin::FeeRate, inputs: &[OutPoint],
+) -> anyhow::Result<bitcoin::Psbt> {
+	anyhow::ensure!((1..=100).contains(&inputs.len()), "Select between 1 and 100 coins");
+	let selected: HashSet<_> = inputs.iter().copied().collect();
+	anyhow::ensure!(selected.len() == inputs.len(), "Duplicate coin selection");
+	let available = wallet.inner.list_unspent().filter(|coin| selected.contains(&coin.outpoint)
+		&& coin.chain_position.confirmation_height_upper_bound().is_some()
+		&& wallet.immature(coin).is_none()).count();
+	anyhow::ensure!(available == inputs.len(), "Selected coins are unavailable. Refresh your selection");
+
+	let mut builder = wallet.build_tx();
+	builder.manually_selected_only().add_utxos(inputs)?.fee_rate(rate).ordering(TxOrdering::Untouched);
+	if let Some(amount) = requested {
+		builder.add_recipient(address.script_pubkey(), amount);
+	} else {
+		builder.drain_to(address.script_pubkey());
+	}
+	let psbt = builder.finish().context("Check the selected balance, amount and network fee")?;
+	let actual: HashSet<_> = psbt.unsigned_tx.input.iter().map(|i| i.previous_output).collect();
+	anyhow::ensure!(actual == selected && psbt.unsigned_tx.input.len() == selected.len(), "Payment inputs changed");
+	Ok(psbt)
+}
+
 /// Retain the same unsigned transaction for hot and external-signer reviews.
 pub(super) async fn prepare_reviewed_send(
-	wallet: &mut dyn OnchainWalletTrait, address: bitcoin::Address, requested: Option<Amount>, rate: bitcoin::FeeRate,
+	wallet: &mut dyn OnchainWalletTrait, address: bitcoin::Address, requested: Option<Amount>,
+	rate: bitcoin::FeeRate, inputs: Option<&[OutPoint]>,
 ) -> anyhow::Result<(bitcoin::Psbt, Amount)> {
-	if let Some(amount) = requested {
-		Ok((wallet.prepare_tx(&[(address.clone(), amount)], rate).await?, amount))
-	} else {
-		if cast_bdk(wallet)?.inner.is_mine(address.script_pubkey()) { return Err(anyhow::anyhow!("Send Max needs a destination outside this account").into()); }
-		let psbt = wallet.prepare_drain_tx(address.clone(), rate).await?;
-		if psbt.unsigned_tx.output.len() != 1 || psbt.unsigned_tx.output[0].script_pubkey != address.script_pubkey() { return Err(anyhow::anyhow!("Unexpected Send Max outputs").into()); }
-		let amount = psbt.unsigned_tx.output[0].value;
-		if amount == Amount::ZERO { return Err(anyhow::anyhow!("Balance is too small after fees").into()); }
-		Ok((psbt, amount))
+	if requested.is_none() {
+		anyhow::ensure!(!cast_bdk(wallet)?.inner.is_mine(address.script_pubkey()), "Send Max needs a destination outside this account");
 	}
+	let psbt = match (inputs, requested) {
+		(Some(points), _) => selected_payment(cast_bdk_mut(wallet)?, &address, requested, rate, points)?,
+		(None, Some(amount)) => wallet.prepare_tx(&[(address.clone(), amount)], rate).await?,
+		(None, None) => wallet.prepare_drain_tx(address.clone(), rate).await?,
+	};
+	if let Some(amount) = requested { return Ok((psbt, amount)); }
+	let outputs = &psbt.unsigned_tx.output;
+	anyhow::ensure!(outputs.len() == 1 && outputs[0].script_pubkey == address.script_pubkey(), "Unexpected Send Max outputs");
+	let amount = outputs[0].value;
+	anyhow::ensure!(amount != Amount::ZERO, "Balance is too small after fees");
+	Ok((psbt, amount))
 }
 
 #[utoipa::path(post, path = "/send/commit", tag = "onchain", request_body = SendApproval,
@@ -603,5 +646,58 @@ mod assistance_tests {
 				.header("authorization", format!("Bearer {}", token.encode())).body(Body::from(body.to_string())).unwrap();
 			assert_eq!(router.clone().oneshot(request).await.unwrap().status(), StatusCode::BAD_REQUEST, "Unprepared approval must fail before reaching a wallet");
 		}
+	}
+}
+
+#[cfg(all(test, feature = "web-ui"))]
+mod selection_tests {
+	use super::*;
+	use bark::onchain::bdk_wallet::{Update, chain::{BlockId, ConfirmationBlockTime}};
+	use bark::persist::sqlite::SqliteClient;
+	use bitcoin::{BlockHash, FeeRate, Network, hashes::Hash};
+	use serde_json::json;
+
+	#[tokio::test]
+	async fn exact_inputs_for_fixed_and_max_payments() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = Arc::new(SqliteClient::open(dir.path().join("coins.sqlite")).unwrap());
+		let mut wallet = OnchainWallet::load_coinjoin(Network::Bitcoin, [17;64], db).await.unwrap();
+		let block_id = BlockId { height: 980_001, hash: BlockHash::hash(&[42]) };
+		let mut update = Update::default();
+		update.chain = Some(wallet.inner.latest_checkpoint().insert(block_id));
+		let script_pubkey = wallet.address().await.unwrap().script_pubkey();
+		let mut funding = bitcoin::Transaction {
+			version: bitcoin::transaction::Version::TWO, lock_time: bitcoin::absolute::LockTime::ZERO,
+			input: vec![bitcoin::TxIn { previous_output: OutPoint::new(bitcoin::Txid::from_byte_array([1;32]), 0), ..Default::default() }],
+			output: [10_000,20_000,50_000].map(|n| bitcoin::TxOut { value: Amount::from_sat(n), script_pubkey: script_pubkey.clone() }).to_vec(),
+		};
+		let a = OutPoint::new(funding.compute_txid(), 0);
+		let b = OutPoint::new(funding.compute_txid(), 1);
+		let anchor = ConfirmationBlockTime { block_id, confirmation_time: 1_790_000_000 };
+		update.tx_update.anchors.insert((anchor, a.txid));
+		update.tx_update.txs.push(Arc::new(funding.clone()));
+		funding.input[0] = bitcoin::TxIn::default();
+		let immature = OutPoint::new(funding.compute_txid(), 0);
+		update.tx_update.anchors.insert((anchor, immature.txid));
+		update.tx_update.txs.push(Arc::new(funding));
+		wallet.inner.apply_update(update).unwrap();
+		let dest = bitcoin::Address::p2wsh(bitcoin::Script::new(), Network::Bitcoin);
+		let rate = FeeRate::from_sat_per_vb(2).unwrap();
+		let fixed = Some(Amount::from_sat(9_000));
+		let request = |inputs| serde_json::from_value::<SendReviewRequest>(json!({
+			"destination": dest.to_string(), "send_max": true, "inputs": inputs
+		}));
+		assert!(request(json!(null)).is_err());
+		let points = request(json!([a.to_string(), b.to_string()])).unwrap().inputs.unwrap();
+		for invalid in [vec![], vec![a,a], vec![immature], vec![OutPoint::null()]] {
+			assert!(selected_payment(&mut wallet, &dest, fixed, rate, &invalid).is_err());
+		}
+		assert!(selected_payment(&mut wallet, &dest, Some(Amount::from_sat(10_000)), rate, &[a]).is_err());
+		let (fixed_tx, _) = prepare_reviewed_send(&mut wallet, dest.clone(), fixed, rate, Some(&points)).await.unwrap();
+		assert_eq!(review_inputs(&fixed_tx).len(), 2);
+		assert_eq!(fixed_tx.unsigned_tx.output.len(), 2);
+		let (max_tx, amount) = prepare_reviewed_send(&mut wallet, dest, None, rate, Some(&[b])).await.unwrap();
+		assert_eq!(review_inputs(&max_tx), [b.to_string()]);
+		assert_eq!(amount + max_tx.fee().unwrap(), Amount::from_sat(20_000));
 	}
 }
