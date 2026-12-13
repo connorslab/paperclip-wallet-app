@@ -16,7 +16,7 @@ place.
 
 iOS 0.2.0 (85) is available to external testers in the Paperclip Beta group. The setup screen distinguishes TLS negotiation and certificate failures from an incorrect REST endpoint or a rejected macaroon. It accepts colon-separated SHA-256 certificate fingerprints and explains which LND access presets cover connection checks and payments. All 147 Swift tests and the native setup UI test passed. An iOS 27.2 simulator verified pinned HTTPS and confirmed that failed TLS checks sent no macaroon. [Public TestFlight](https://testflight.apple.com/join/GJNNFBEj)
 
-Android 0.2.0 (9) is available through Paperclip’s F-Droid repository and as a direct APK. The GitHub APK and the F-Droid APK match the checksum signed with Paperclip’s established release key. All 18 public F-Droid files verified, and applying the signed incremental update to the build 8 catalog produced the published build 9 catalog exactly. [Wallet downloads](https://ark.paperclip-xbt.xyz/wallet/) · [APK and signed checksums](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.5)
+Android 0.2.0 (9) is available through Paperclip’s F-Droid repository and as a direct APK. The GitHub APK and the F-Droid APK match the checksum signed with Paperclip’s established release key. All 18 public F-Droid files verified, and applying the signed incremental update to the build 8 catalog produced the published build 9 catalog exactly. [Wallet downloads](https://paperclip-xbt.xyz/wallet/) · [APK and signed checksums](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.5)
 
 F-Droid 2.0.3 offered the update to an existing build 8 installation on Android 16. After installing build 9, the original watch-only wallet opened again, and the installed APK matched the signed GitHub checksum. The signed app rejected an incorrect pin before sending credentials, identified a permission error from the test node, and read node and channel information with a valid configuration.
 
@@ -28,7 +28,7 @@ Maker setup shows the minimum and fee together. Hosts that supply the maker nick
 
 All 143 Swift tests and four iOS UI tests passed. Android passed 17 Jars device checks and a separate pinned HTTPS pairing test. Upgrading the signed Android APK from build 7 preserved a watch-only wallet and its pairing across cold launches. Forget prevented a subsequent connection on both platforms. Apple approved build 84 for the external Paperclip Beta group. Both the APK signer and the public release checksum signature verified against the established Paperclip keys.
 
-F-Droid 2.0.3 updated an existing build 7 installation to build 8 through Paperclip's public repository. The watch-only wallet survived the update and the installed APK matched the GitHub checksum. All 16 public files verified. Applying the signed incremental update to the original build 7 catalog produced the signed build 8 catalog exactly. The wallet downloads page lists the new builds and offers the same verified APK through both Android download paths. [Wallet downloads](https://ark.paperclip-xbt.xyz/wallet/)
+F-Droid 2.0.3 updated an existing build 7 installation to build 8 through Paperclip's public repository. The watch-only wallet survived the update and the installed APK matched the GitHub checksum. All 16 public files verified. Applying the signed incremental update to the original build 7 catalog produced the signed build 8 catalog exactly. The wallet downloads page lists the new builds and offers the same verified APK through both Android download paths. [Wallet downloads](https://paperclip-xbt.xyz/wallet/)
 
 Two disposable makers advertised to an isolated regtest directory. Both mobile clients identified the correct public offer from its authenticated nickname and showed the offer as absent in a fresh snapshot containing only the other maker. iOS also dropped the listed status when the snapshot expired. The build 84 Swift client queried a live regtest wallet through both direct pinned HTTPS and a new phone pairing and read the same three capacity results through each.
 
@@ -36,7 +36,7 @@ The signed StartOS 0.10.0:19 candidate includes the new capacity endpoint and ma
 
 ## Android beta updates through F-Droid, December 1, 2026
 
-The wallet downloads page offers Paperclip's signed F-Droid repository as the primary Android channel and the GitHub APK as a direct download. At launch, both served the same 0.2.0 build 7. F-Droid 2.0.3 on Android 16 updated a GitHub installation of build 6 in place. After unlocking build 7, the same watch-only test wallet was still selected. The installed APK matched the signed GitHub release checksum. [Wallet downloads](https://ark.paperclip-xbt.xyz/wallet/) · [Stage and verify the next F-Droid update](fdroid/README.md)
+The wallet downloads page offers Paperclip's signed F-Droid repository as the primary Android channel and the GitHub APK as a direct download. At launch, both served the same 0.2.0 build 7. F-Droid 2.0.3 on Android 16 updated a GitHub installation of build 6 in place. After unlocking build 7, the same watch-only test wallet was still selected. The installed APK matched the signed GitHub release checksum. [Wallet downloads](https://paperclip-xbt.xyz/wallet/) · [Stage and verify the next F-Droid update](fdroid/README.md)
 
 ## Mobile fidelity bond hotfix, December 1, 2026
 
@@ -61,7 +61,7 @@ The table records the original six-platform rollout. The mobile hotfix above sup
 The owner reported successful pairing on their iPhone before the beta rollout.
 The GitHub release manifests were signed with the existing Paperclip release
 key. Anonymous downloads from each published release matched the signed
-SHA-256 values. The [wallet downloads page](https://ark.paperclip-xbt.xyz/wallet/)
+SHA-256 values. The [wallet downloads page](https://paperclip-xbt.xyz/wallet/)
 lists all six released platforms, including the StartOS registry and both native packages.
 
 ## Hosted package acceptance, December 1, 2026

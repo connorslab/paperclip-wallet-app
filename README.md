@@ -154,7 +154,7 @@ are not compatible. No private RPC credentials or wallet keys are included.
 
 ## Install
 
-See [wallet apps](https://ark.paperclip-xbt.xyz/wallet/) and the
+See [wallet apps](https://paperclip-xbt.xyz/wallet/) and the
 [connection guide](https://ark.paperclip-xbt.xyz/connect/). Packages use immutable
 container digests. A source wrapper is not an install-tested binary release.
 The [StartOS 0.4 wrapper](https://github.com/connorslab/paperclip-wallet-startos) is separate. The legacy 0.3.5 generator is not the current release target.
