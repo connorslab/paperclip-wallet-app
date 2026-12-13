@@ -52,7 +52,8 @@
     $('chain-sending').hidden=true; $('chain-send').inert=false;
     PaperclipLedger.clear();
     $('refresh-state').textContent='';
-    $('chain-immature').textContent=$('cold-immature').textContent=$('pending-balance').textContent=$('ark-payment-balance').textContent=$('payment-balance').textContent='';
+    showRewards(null);showRewards(null,true);
+    $('pending-balance').textContent=$('ark-payment-balance').textContent=$('payment-balance').textContent='';
     $('chain-unit').hidden=$('ark-unit').hidden=true;
     $('chain-meta').hidden=true;
     $('ark-balance').textContent=$('chain-balance').textContent='Loading…';
@@ -62,7 +63,7 @@
     for(const id of ['destination','amount','ln-destination','ln-amount','chain-destination','chain-amount','ln-identifier']) if($(id))$(id).value='';
     $('chain-max').checked=false;$('chain-max').onchange();
     $('ark-max').checked=false;$('ark-max').onchange();
-    $('cold-immature').textContent='';$('cold-balance').textContent='Loading…';$('cold-pending').textContent='Loading…';history=[];lastRelay=null;
+    showRewards(null,true);$('cold-balance').textContent='Loading…';$('cold-pending').textContent='Loading…';history=[];lastRelay=null;
   }
   $('chain-focus').onclick=async event=>{
     const next=event.target.closest('[data-focus]')?.dataset.focus;
@@ -70,16 +71,19 @@
     busy=true;controls();
     try {
       generation++;
-      PaperclipReview.cancel();PaperclipReceive.clear();PaperclipLedger.clear();PaperclipActivity.reset();
+      PaperclipReview.cancel();PaperclipReceive.clear('deposit-address');PaperclipLedger.clear();PaperclipActivity.reset();
       PaperclipReceipt.clear();$('transaction-result').close();
       for(const id of ['chain-destination','chain-amount'])$(id).value='';
       $('chain-max').checked=false;$('chain-max').onchange();
-      $('address').replaceChildren();$('chain-result').replaceChildren();
+      $('deposit-address').replaceChildren();$('chain-result').replaceChildren();
+      PaperclipUSD.drafts();
       $('chain-meta').hidden=$('chain-unit').hidden=true;
       $('payment-balance').textContent=$('chain-balance').textContent='Loading…';
       PaperclipUSD.set($('chain-balance').parentElement,null);
       sessionWrite(focusKey(),next);
+      showRewards(null);
       showChainFocus(next);
+      void PaperclipLedger.load();
       await update();
     } catch(error) {status(error.message);}
     finally {busy=false;controls();}
@@ -214,12 +218,12 @@
       for(const key of ['confirmed_sat','pending_sat'])if(!Number.isSafeInteger(result[key])||result[key]<0)throw new Error('The QR wallet returned an invalid balance.');
     } catch(error) {
       if(ticket!==generation||!selected)return false;
-      $('cold-immature').textContent='';$('cold-balance').textContent=$('cold-pending').textContent='Unavailable';
+      showRewards(null,true);$('cold-balance').textContent=$('cold-pending').textContent='Unavailable';
       PaperclipLedger.setPublicHistory(undefined);
       showUpdateTime(false);
       throw error;
     }
-    $('cold-immature').textContent=rewardBalance(result.immature_sat);
+    showRewards(result,true);
     $('cold-balance').textContent=result.confirmed_sat.toLocaleString();$('cold-pending').textContent=result.pending_sat.toLocaleString();
     PaperclipUSD.set($('cold-balance'),result.confirmed_sat);
     PaperclipUSD.set($('cold-pending'),result.pending_sat);

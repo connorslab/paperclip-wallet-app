@@ -892,9 +892,11 @@ dialog::backdrop {background:#060c16b8;backdrop-filter:blur(5px)}
 
 .locked-rewards:not(:empty) {display:block;color:#ffce90;margin-top:6px;font-size:13px;line-height:1.45}
 .locked-rewards:empty {display:none}
+.balance-meta .locked-rewards {max-width:46ch;text-wrap:balance;text-shadow:0 1px 3px #0b1325}
+#payment-immature:not(:empty),#cold-send-immature:not(:empty) {margin:12px 0 20px;padding:10px 14px;background:#ffb8500c;border-left:3px solid #ffbe72;border-radius:4px 12px 12px 4px}
 .ledger-state.immature,.inventory-row .remaining {color:#ffce90}
 .inventory-row .reward-detail {color:#ffdcad;font-size:14px;line-height:1.5;margin:0 0 12px}
-@media (max-width:540px) {.ledger-state.immature {max-width:110px;white-space:normal}}
+@media (max-width:540px) {.ledger-state.immature {max-width:110px;white-space:normal;text-wrap:balance}}
 .activity-state.state-immature {color:#ffce90}
 
 /* Fiat estimates are secondary to the XBT amounts used for review. */

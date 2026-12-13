@@ -18,7 +18,18 @@ pub struct Address {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
+pub struct RewardWait {
+	pub extended_sat: u64,
+	pub first_blocks: u32,
+	pub last_blocks: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct OnchainBalance {
+	/// Block waits for the unspent rewards in immature_sat at this wallet tip.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reward_wait: Option<RewardWait>,
 	/// All of them combined.
 	#[serde(rename="total_sat", with="bitcoin::amount::serde::as_sat")]
 	#[cfg_attr(feature = "utoipa", schema(value_type = u64))]
@@ -51,6 +62,7 @@ pub struct OnchainBalance {
 impl From<bark::onchain::bdk_wallet::Balance> for OnchainBalance {
 	fn from(b: bark::onchain::bdk_wallet::Balance) -> Self {
 		OnchainBalance {
+			reward_wait: None,
 			total: b.total(),
 			trusted_spendable: b.trusted_spendable(),
 			immature: b.immature,
@@ -58,5 +70,23 @@ impl From<bark::onchain::bdk_wallet::Balance> for OnchainBalance {
 			untrusted_pending: b.untrusted_pending,
 			confirmed: b.confirmed,
 		}
+	}
+}
+
+impl OnchainBalance {
+	pub fn from_wallet(wallet: &bark::onchain::OnchainWallet) -> Self {
+		let mut balance = Self::from(wallet.balance());
+		if balance.immature != Amount::ZERO {
+			for coin in wallet.list_unspent() {
+				let Some(wait) = wallet.immature(&coin) else { continue };
+				let summary = balance.reward_wait.get_or_insert(RewardWait {
+					extended_sat: 0, first_blocks: wait.blocks_remaining, last_blocks: wait.blocks_remaining,
+				});
+				if wait.extended { summary.extended_sat += coin.txout.value.to_sat(); }
+				summary.first_blocks = summary.first_blocks.min(wait.blocks_remaining);
+				summary.last_blocks = summary.last_blocks.max(wait.blocks_remaining);
+			}
+		}
+		balance
 	}
 }

@@ -51,7 +51,11 @@ window.PaperclipLedger = (() => {
     info.append(node('b', title), node('small', detail));
     if (item.immature) {
       const count = item.immature.blocks_remaining;
-      info.append(node('small', count.toLocaleString() + (count === 1 ? ' block left' : ' blocks left'), 'remaining'));
+      info.append(node('small', rewardWait(count), 'remaining'));
+    }
+    if (!coin && item.rewards) {
+      info.append(node('small', sats(item.rewards.amount) + ' immature', 'remaining'));
+      if (item.rewards.extended) info.append(node('small', sats(item.rewards.extended) + ' under Extended CBM', 'remaining'));
     }
     label.append(info, node('span', item.status, item.immature ? 'ledger-state immature' : 'ledger-state'), node('b', sats(item.amount_sat)));
     row.append(label);
@@ -68,7 +72,7 @@ window.PaperclipLedger = (() => {
 
   function inventory(data) {
     if (!Array.isArray(data?.coins) || !Array.isArray(data?.addresses)) throw Error();
-    const balances = new Map(), points = new Set();
+    const balances = new Map(), locked = new Map(), points = new Set();
     const validAddress = value => typeof value === 'string' && /^[a-zA-Z0-9]{14,100}$/.test(value);
     for (const coin of data.coins) {
       if (!validAddress(coin.address) || !/^[a-f0-9]{64}:[0-9]+$/.test(coin.outpoint) ||
@@ -83,6 +87,10 @@ window.PaperclipLedger = (() => {
         if (coin.confirmation_height === null || typeof wait.extended !== 'boolean' ||
             !Number.isSafeInteger(wait.spend_height) || wait.spend_height <= coin.confirmation_height ||
             !Number.isSafeInteger(wait.blocks_remaining) || wait.blocks_remaining < 1) throw Error();
+        const rewards = locked.get(coin.address) || {amount:0, extended:0};
+        rewards.amount += coin.amount_sat;
+        if (wait.extended) rewards.extended += coin.amount_sat;
+        locked.set(coin.address, rewards);
         coin.group = 'Immature';
         coin.status = wait.extended ? 'Immature \u00b7 Extended CBM' : 'Immature';
       }
@@ -91,6 +99,7 @@ window.PaperclipLedger = (() => {
       if (!validAddress(entry.address) || !Object.hasOwn(branches, entry.branch) ||
           !Number.isSafeInteger(entry.index) || entry.index < 0 || typeof entry.used !== 'boolean') throw Error();
       entry.amount_sat = balances.get(entry.address) || 0;
+      entry.rewards = locked.get(entry.address);
       entry.status = entry.group = entry.used ? 'Used' : 'No activity';
     }
     return data[tab];
@@ -114,7 +123,9 @@ window.PaperclipLedger = (() => {
     const count = matches.length;
     const total = matches.reduce((sum, item) => sum + item.amount_sat, 0);
     const unit = tab === 'coins' ? (count === 1 ? 'UTXO' : 'UTXOs') : (count === 1 ? 'address' : 'addresses');
-    summary.textContent = count ? count + ' ' + unit + ' \u00b7 ' + sats(total) + ' unspent \u00b7 Select a row for details'
+    const locked = matches.reduce((sum, item) => sum + (tab === 'coins' ? (item.immature ? item.amount_sat : 0) : item.rewards?.amount || 0), 0);
+    summary.textContent = count ? count + ' ' + unit + ' \u00b7 ' + sats(total) + ' unspent' +
+      (locked ? ' \u00b7 ' + sats(locked) + ' immature' : ' \u00b7 Select a row for details')
       : rows.length ? 'No matching records.' : tab === 'coins' ? 'No unspent outputs.' : 'No addresses issued yet. Use Receive to create one.';
     page = Math.min(page, Math.max(0, Math.ceil(count / pageSize) - 1));
     list.append(...matches.slice(page * pageSize, (page + 1) * pageSize).map(inventoryRow));

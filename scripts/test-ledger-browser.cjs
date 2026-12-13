@@ -96,7 +96,7 @@ async function check(browser, platform, width) {
         '/api/v1/wallet':{fingerprint:'fixture'},
         '/api/v1/wallet/identity':{network:mainnet?'bitcoin':'regtest',exit_profile:2,lightning_enabled:true,lightning_debit_limit:true},
         '/api/v1/wallet/balance':{spendable_sat:68000},
-        '/api/v1/onchain/balance':{confirmed_sat:2311500,immature_sat:185000,trusted_pending_sat:0,untrusted_pending_sat:24050},
+        '/api/v1/onchain/balance':{confirmed_sat:2311500,immature_sat:185000,reward_wait:{first_blocks:25822,last_blocks:25822,extended_sat:185000},trusted_pending_sat:0,untrusted_pending_sat:24050},
         '/api/v1/bitcoin/tip':{tip_height:986533},
         '/api/v1/onchain/inventory':{coins:invalid ? [coins[0],coins[0]] : coins, addresses:[...addresses,...extra]},
         '/api/v1/onchain/transactions':transactions
@@ -126,6 +126,8 @@ async function check(browser, platform, width) {
   assert((await page.locator('#chain-balance').boundingBox()).y < (await page.locator('#ark-balance').boundingBox()).y);
   assert.match(await page.locator('#chain-immature').innerText(), /185,000 sats in immature/);
   assert.match(await page.locator('#ledger-rows').innerText(), /Extended CBM/);
+  assert.match(await page.locator('#chain-immature').innerText(), /Extended CBM .*25,822 blocks left .*179 days/);
+  assert.match(await page.locator('#payment-immature').textContent(), /Extended CBM .*Excluded from sends and Send Max/);
   const usd=page.locator('.balance-card .usd-estimate:visible');
   if (width>=840) {
     await usd.waitFor();
@@ -151,6 +153,7 @@ async function check(browser, platform, width) {
   await page.locator('.inventory-row').first().waitFor();
   await page.fill('#ledger-search',addresses[2].address);
   assert.equal(await page.locator('.inventory-row').count(),1);
+  assert.match(await page.locator('.inventory-row').first().innerText(), /185,000 sats under Extended CBM/);
   await page.fill('#ledger-search','');
   await page.locator('.inventory-row summary').first().click();
   await capture('addresses');

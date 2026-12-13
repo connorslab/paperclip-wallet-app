@@ -14,7 +14,7 @@ const PaperclipActivity = (() => {
     const wait=row.immature;
     if (wait && Number.isSafeInteger(wait.blocks_remaining) && wait.blocks_remaining > 0 &&
         Number.isSafeInteger(wait.spend_height) && wait.spend_height > 0) {
-      const blocks=wait.blocks_remaining.toLocaleString()+(wait.blocks_remaining===1?' block left':' blocks left');
+      const blocks=rewardWait(wait.blocks_remaining);
       return {kind:'onchain',qr,change,reference:typeof row.txid==='string'?row.txid:'',
         title:'Mining reward',state:'immature',badge:wait.extended?'Immature \u00b7 Extended CBM':'Immature',
         when:blocks,fee:null,raw:row,explanation:'Locked until '+(wait.extended?'extended ':'')+'coinbase maturity. First eligible block '+wait.spend_height.toLocaleString()+' \u00b7 '+blocks+'.'};

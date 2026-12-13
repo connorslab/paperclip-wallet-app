@@ -280,16 +280,7 @@ pub async fn onchain_balance(
 ) -> HandlerResult<Json<bark_json::cli::onchain::OnchainBalance>> {
 	let onchain = state.require_onchain()?;
 	let guard = onchain.read().await;
-	let balance = cast_bdk(&*guard)?.balance();
-	let onchain_balance = bark_json::cli::onchain::OnchainBalance {
-		total: balance.total(),
-		trusted_spendable: balance.trusted_spendable(),
-		immature: balance.immature,
-		trusted_pending: balance.trusted_pending,
-		untrusted_pending: balance.untrusted_pending,
-		confirmed: balance.confirmed,
-	};
-
+	let onchain_balance = bark_json::cli::onchain::OnchainBalance::from_wallet(cast_bdk(&*guard)?);
 	Ok(axum::Json(onchain_balance))
 }
 

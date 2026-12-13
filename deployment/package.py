@@ -45,7 +45,7 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
             'support': 'https://github.com/connorslab/paperclip-wallet-app/issues',
             'icon': 'https://raw.githubusercontent.com/connorslab/paperclip-wallet-app/main/web/icon.svg', 'dependencies': [], 'gallery': [], 'path': '', 'defaultUsername': '',
             'deterministicPassword': True, 'submitter': 'Paperclip',
-            'releaseNotes': 'On-chain starts on native SegWit. Switch to Taproot on the balance card to see your existing addresses and coins. Switching accounts never moves funds. Includes the first-run Tor folder fix. Wait for payments and CoinJoins to finish and back up the entire app before updating.'
+            'releaseNotes': 'On-chain starts on native SegWit. Switch to Taproot on the balance card to see your existing addresses and coins. Switching accounts never moves funds. Immature mining rewards show the remaining block wait and flag extended coinbase maturity (CBM). Includes the first-run Tor folder fix. Wait for payments and CoinJoins to finish and back up the entire app before updating.'
         })
         write(out / 'docker-compose.yml', {'services': {
             'app_proxy': {'environment': {'APP_HOST': app + '_wallet_1', 'APP_PORT': '3000'}},

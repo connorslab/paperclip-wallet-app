@@ -274,8 +274,8 @@ async fn request(State(state): State<Arc<ServerState>>, Json(request): Json<Requ
 						record.state = "confirmed".into(); save(&relay_file, record)?;
 					}
 				}
-				let balance = wallet.balance();
-				Ok(json!({"confirmed_sat": balance.confirmed.to_sat(), "immature_sat": balance.immature.to_sat(), "pending_sat": balance.trusted_pending.to_sat() + balance.untrusted_pending.to_sat(),
+				let balance = bark_json::cli::onchain::OnchainBalance::from_wallet(&wallet);
+				Ok(json!({"reward_wait": balance.reward_wait, "confirmed_sat": balance.confirmed.to_sat(), "immature_sat": balance.immature.to_sat(), "pending_sat": balance.trusted_pending.to_sat() + balance.untrusted_pending.to_sat(),
 					"last_broadcast": last.map(|r| json!({"state": r.state, "txid": r.txid})),
 					"transactions": history.into_iter().map(|tx| json!({"txid": tx.txid.to_string(), "amount_sat": tx.balance_change.to_sat(), "immature": tx.immature, "confirmed": tx.confirmation.is_some()})).collect::<Vec<_>>()}))
 			},

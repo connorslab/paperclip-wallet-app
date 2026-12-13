@@ -93,7 +93,7 @@ async function updateBalances(sessionToken) {
   }
   $('chain-unit').hidden = !hasChainBalance;
   $('ark-unit').hidden = !hasArkBalance;
-  $('chain-immature').textContent = hasChainBalance ? rewardBalance(chain.immature_sat) : '';
+  showRewards(hasChainBalance ? chain : null);
   $('chain-meta').hidden = !hasChainBalance;
   const pending = [chain?.trusted_pending_sat, chain?.untrusted_pending_sat];
   const pendingTotal = pending.every(n => Number.isSafeInteger(n) && n >= 0) ? pending[0] + pending[1] : 0;
@@ -987,7 +987,29 @@ $('offer-disable').onclick = event => run(event.target, async () => {
   PaperclipReceive.clear(); showOffer(null); status('Offer disabled. Existing payments remain tracked.');
 });
 
-function rewardBalance(amount) {
-  return Number.isSafeInteger(amount) && amount > 0
-    ? amount.toLocaleString() + ' sats in immature mining rewards \u00b7 Locked until coinbase maturity' : '';
+// Only the wallet's block count determines eligibility. Time is a rough estimate.
+function rewardWait(first, last = first) {
+  const range = first !== last;
+  const blocks = first.toLocaleString() + (range ? '\u2013' + last.toLocaleString() : '');
+  const days = n => Math.round(n / 144);
+  const estimate = first < 144 ? (last < 144 ? 'under a day' : 'up to about ' + days(last) + ' days')
+    : '~' + days(first) + (days(first) !== days(last) ? '\u2013' + days(last) : '') + (days(last) === 1 ? ' day' : ' days');
+  return blocks + (last === 1 ? ' block left' : ' blocks left') + ' (' + estimate + ')';
+}
+
+function showRewards(balance, cold = false) {
+  const amount = balance?.immature_sat, wait = balance?.reward_wait;
+  let text = '';
+  if (Number.isSafeInteger(amount) && amount > 0) {
+    text = amount.toLocaleString() + ' sats in immature mining rewards';
+    if (wait && Number.isSafeInteger(wait.extended_sat) && wait.extended_sat >= 0 && wait.extended_sat <= amount &&
+        Number.isSafeInteger(wait.first_blocks) && Number.isSafeInteger(wait.last_blocks) &&
+        wait.first_blocks > 0 && wait.last_blocks >= wait.first_blocks) {
+      const mixed = wait.extended_sat > 0 && wait.extended_sat < amount;
+      if (wait.extended_sat) text += ' \u00b7 ' + (mixed ? wait.extended_sat.toLocaleString() + ' sats under ' : '') + 'Extended CBM';
+      text += ' \u00b7 ' + rewardWait(wait.first_blocks, wait.last_blocks);
+    } else text += ' \u00b7 Locked until coinbase maturity';
+  }
+  $(cold ? 'cold-immature' : 'chain-immature').textContent = text;
+  $(cold ? 'cold-send-immature' : 'payment-immature').textContent = text ? text + '. Excluded from sends and Send Max.' : '';
 }
