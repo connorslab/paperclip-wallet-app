@@ -37,11 +37,11 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    }
    await page.locator('.home [data-view="onchain-send"]').click();
    await page.fill('#chain-amount','1');
-   if(mainnet)assert.match(await page.locator('#chain-send .usd-estimate').textContent(),/< \$0\.01/);
+   if(mainnet)assert.match(await page.locator('#chain-send .compose-amount .usd-estimate').textContent(),/< \$0\.01/);
    await page.fill('#chain-amount','5000');
-   if(mainnet)assert.equal(await page.locator('#chain-send .usd-estimate').textContent(),'≈ $0.50 USD');
+   if(mainnet)assert.equal(await page.locator('#chain-send .compose-amount .usd-estimate').textContent(),'≈ $0.50 USD');
    await page.locator('#chain-destination').fill(quote.destination);await page.locator('#chain-max').check();assert.equal(await page.locator('#chain-amount').isEnabled(),false);
-   assert.equal(await page.locator('#chain-send .usd-estimate').count(),0,'Send Max must not show the previous typed estimate');
+   assert.equal(await page.locator('#chain-send .compose-amount .usd-estimate').count(),0,'Send Max must not show the previous typed estimate');
    const submit=page.getByRole('button',{name:'Review on-chain payment',exact:true});
    await submit.click();await page.locator('#review-title').waitFor({state:'visible'});
    const text=await page.locator('.review-content').textContent();for(const term of ['Send Max','9,900','100','10,000'])assert(text.includes(term));

@@ -70,7 +70,7 @@ window.PaperclipLedger = (() => {
     return row;
   }
 
-  function inventory(data) {
+  function inventory(data, kind = tab) {
     if (!Array.isArray(data?.coins) || !Array.isArray(data?.addresses)) throw Error();
     const balances = new Map(), locked = new Map(), points = new Set();
     const validAddress = value => typeof value === 'string' && /^[a-zA-Z0-9]{14,100}$/.test(value);
@@ -102,7 +102,7 @@ window.PaperclipLedger = (() => {
       entry.rewards = locked.get(entry.address);
       entry.status = entry.group = entry.used ? 'Used' : 'No activity';
     }
-    return data[tab];
+    return data[kind];
   }
 
   function render() {
@@ -162,6 +162,7 @@ window.PaperclipLedger = (() => {
     page = 0;
     search.value = '';
     document.querySelectorAll('[data-ledger]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.ledger === tab)));
+    $('ledger-choose').hidden = tab!=='coins' || !PaperclipAccounts.canSelectCoins;
     $('ledger-controls').hidden = tab === 'recent';
     $('ledger-all').hidden = tab !== 'recent';
     const states = tab === 'coins' ? ['Confirmed','Pending','Immature'] : ['Used','No activity'];
@@ -170,6 +171,120 @@ window.PaperclipLedger = (() => {
     sort.replaceChildren(new Option('Largest first','large'), new Option('Smallest first','small'));
     if (tab === 'addresses') { sort.add(new Option('Highest index','index')); sort.value = 'index'; }
     void load();
+  }
+
+  // A selection belongs to one draft. Only an explicit choice restores automatic selection.
+  const picker = $('coin-picker');
+  let chosen = [], pickerTicket = 0;
+  const totalOf = coins => coins.reduce((sum,c) => sum+c.amount_sat,0);
+  const selectionLabel = coins => coins.length+' coin'+(coins.length===1?'':'s')+' · '+sats(totalOf(coins));
+  function setCoins(coins) {
+    chosen = coins;
+    const selected = $('chain-selected');
+    selected.hidden = !coins.length;
+    selected.replaceChildren();
+    for (const coin of coins) {
+      const row = node('div','');
+      row.append(node('code',short(coin.outpoint)),node('span',sats(coin.amount_sat)));
+      selected.append(row);
+    }
+    for (const prefix of ['chain','cold']) {
+      $(prefix+'-coins').textContent = coins.length ? selectionLabel(coins) : 'Automatic';
+      $(prefix+'-choose').textContent = coins.length ? 'Edit coins' : 'Choose coins';
+    }
+  }
+  function closePicker() {
+    pickerTicket++;
+    picker.close();
+    $('coin-list').replaceChildren();
+    $('coin-search').value = $('coin-total').textContent = '';
+    $('coin-apply').onclick = $('coin-auto').onclick = $('coin-search').oninput = $('coin-sort').onchange = null;
+  }
+  picker.oncancel = event => { event.preventDefault(); closePicker(); };
+  $('coin-cancel').onclick = closePicker;
+  async function chooseCoins(fromLedger) {
+    const ticket = ++pickerTicket, context = walletContext(), account = PaperclipAccounts.selectedId;
+    const valid = () => ticket===pickerTicket && currentWallet(context) && !!token && picker.open;
+    const root = $('coin-list'), search = $('coin-search'), order = $('coin-sort');
+    const apply = $('coin-apply'), total = $('coin-total');
+    order.value = 'large';
+    root.textContent = 'Loading coins…';
+    apply.disabled = true;
+    $('coin-warning').hidden = $('coin-privacy').hidden = true;
+    $('coin-auto').hidden = !chosen.length;
+    $('coin-auto').onclick = () => { if(valid()) { setCoins([]); closePicker(); } };
+    picker.showModal();
+    let coins;
+    try {
+      const data = account ? await api('hardware/request',{operation:'inventory',account}) : await api('onchain/inventory');
+      if (!valid()) return;
+      coins = inventory(data,'coins');
+    } catch {
+      if (valid()) root.textContent = 'Could not load coins. Update the wallet and try again.';
+      return;
+    }
+    const eligible = coin => coin.group==='Confirmed' && coin.amount_sat>0;
+    const checked = new Set(chosen.map(c=>c.outpoint));
+    const selection = () => coins.filter(c=>eligible(c) && checked.has(c.outpoint));
+    const stale = selection().length !== checked.size;
+    if (stale) checked.clear();
+    $('coin-warning').hidden = !stale;
+    function updateTotal() {
+      const selected = selection();
+      apply.disabled = !selected.length || selected.length>100;
+      total.textContent = selected.length>100 ? 'Choose up to 100 coins' : selected.length ? selectionLabel(selected) : 'No coins selected';
+      $('coin-privacy').hidden = selected.length<2;
+    }
+    function display() {
+      const query = search.value.trim().toLowerCase();
+      const matches = coins.filter(c=>[c.address,c.outpoint,c.amount_sat].some(v=>String(v).toLowerCase().includes(query)));
+      matches.sort((a,b)=>Number(eligible(b))-Number(eligible(a)) || (order.value==='large' ? b.amount_sat-a.amount_sat :
+        order.value==='small' ? a.amount_sat-b.amount_sat : (a.confirmation_height??Infinity)-(b.confirmation_height??Infinity)));
+      root.replaceChildren();
+      if (!matches.length) root.textContent = coins.length ? 'No matching coins.' : 'No unspent coins in this wallet.';
+      for (const coin of matches) {
+        const row = node('label','','coin-option'), check = node('input','');
+        check.type = 'checkbox'; check.value = coin.outpoint;
+        check.checked = checked.has(coin.outpoint); check.disabled = !eligible(coin);
+        check.onchange = () => {
+          if (check.checked) checked.add(coin.outpoint); else checked.delete(coin.outpoint);
+          updateTotal();
+        };
+        const identity = node('span',''), value = node('span','');
+        identity.append(node('code',short(coin.address)),node('small',short(coin.outpoint)));
+        identity.title = coin.address+' · '+coin.outpoint;
+        value.append(node('b',sats(coin.amount_sat)),node('small',coin.status));
+        row.append(check,identity,value);
+        root.append(row);
+      }
+    }
+    search.oninput = order.onchange = display;
+    apply.onclick = () => {
+      if (!valid() || apply.disabled) return;
+      if (fromLedger && account) { $('cold-purpose').value='send'; $('cold-purpose').onchange(); }
+      setCoins(selection());
+      closePicker();
+      if (fromLedger) PaperclipNavigation.show(account?'signing':'onchain-send');
+    };
+    display(); updateTotal();
+  }
+  $('ledger-choose').onclick = () => chooseCoins(true);
+  $('chain-choose').onclick = $('cold-choose').onclick = () => chooseCoins(false);
+  function coinReview() {
+    const coins = chosen, inputs = coins.map(c=>c.outpoint), total = totalOf(coins);
+    return {
+      fields: inputs.length ? {inputs} : {},
+      unchanged: () => coins===chosen,
+      costs(quote,maximum) {
+        if (!inputs.length) return [];
+        const actual = quote.inputs;
+        if (!Array.isArray(actual) || actual.length!==inputs.length || new Set(actual).size!==inputs.length ||
+            !inputs.every(id=>actual.includes(id)) || quote.total_sat>total || (maximum && quote.total_sat!==total)) {
+          throw Error('Could not verify the selected coins. Refresh the wallet and select them again.');
+        }
+        return [['Selected inputs',selectionLabel(coins)],['Change to wallet',sats(total-quote.total_sat)]];
+      }
+    };
   }
 
   let requestedTab = null;
@@ -184,12 +299,13 @@ window.PaperclipLedger = (() => {
   $('ledger-next').onclick = () => { page++; render(); };
   $('ledger-prev').onclick = () => { page--; render(); };
   window.addEventListener('paperclip:view', event => {
+    if (picker.open) closePicker();
     if (event.detail === 'overview') select(requestedTab || 'recent');
     else revision++;
     requestedTab = null;
   });
   return {
-    load,
+    load, coinReview, clearCoins: () => setCoins([]),
     walletUpdated(chain, tip) {
       const next = JSON.stringify([chain, tip]);
       if (snapshot !== null && next !== snapshot && !$('ledger').hidden) void load();
@@ -200,6 +316,7 @@ window.PaperclipLedger = (() => {
       if (!$('ledger').hidden) void load();
     },
     clear() {
+      setCoins([]); closePicker();
       revision++;
       snapshot = publicHistory = rows = null;
       list.replaceChildren();

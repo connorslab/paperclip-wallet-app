@@ -21,6 +21,7 @@ const qrParity=JSON.parse(fs.readFileSync(path.join(__dirname,'../mobile/Tests/P
      if(name==='wallet/balance')value={spendable_sat:100000};if(name==='onchain/balance')value={confirmed_sat:50000};
      if(name==='hardware/accounts')value={accounts};
      if(name==='hardware/request'){
+      if(body.operation==='inventory')value={addresses:[],coins:[{outpoint:'d'.repeat(64)+':1',address:fixtures[0].receive_address,amount_sat:11111,confirmation_height:51000}]};
       if(body.operation==='refresh')value={confirmed_sat:body.account===accounts[0].id?11111:22222,pending_sat:0,transactions:[],last_broadcast:receipts[body.account]||null};
       if(body.operation==='address')value={address:fixtures[0].receive_address};
       if(body.operation==='prepare'){if(quoteWait){quoteArrived();await quoteWait;}value={account:body.account,request_id:'c'.repeat(64),destination:body.destination,amount_sat:70000,fee_sat:1000,total_sat:71000,send_max:!!body.send_max,psbt:fixtures[0].original,...quoteOverride};}
@@ -70,6 +71,19 @@ const qrParity=JSON.parse(fs.readFileSync(path.join(__dirname,'../mobile/Tests/P
    await page.locator('.view-nav [data-view="lightning"]').click();await page.getByRole('heading',{name:'Your keys stay offline'}).waitFor();assert.equal(await page.locator('#ln-pay').isVisible(),false);
    await page.locator('.view-nav [data-view="overview"]').click();await page.getByRole('button',{name:'↗ Send',exact:true}).click();
    async function prepare(){await page.locator('#cold-destination').fill(fixtures[0].receive_address);await page.locator('#cold-amount').fill('70000');await page.getByRole('button',{name:'Review signing request',exact:true}).click();await page.getByRole('button',{name:'Confirm',exact:true}).click();await page.locator('#signing-request').waitFor({state:'visible'});}
+   await page.click('#cold-choose');await page.check('#coin-list input');await page.click('#coin-apply');
+   await page.fill('#cold-destination',fixtures[0].receive_address);await page.fill('#cold-amount','10000');
+   quoteOverride={amount_sat:10000,total_sat:11000};
+   await page.getByRole('button',{name:'Review signing request'}).click();
+   await page.locator('#signing-status').filter({hasText:'Could not verify the selected coins'}).waitFor();
+   assert.deepEqual(calls.at(-1).body.inputs,['d'.repeat(64)+':1']);
+   quoteOverride.inputs=['d'.repeat(64)+':1'];
+   await page.getByRole('button',{name:'Review signing request'}).click();
+   await page.locator('.review-sheet').waitFor();
+   assert.match(await page.innerText('.review-sheet'),/111 sats/);
+   if(process.env.SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,'coin-qr-review-'+width+'.png')});
+   await page.click('.review-sheet .review-actions .secondary');
+   await page.click('#cold-choose');await page.click('#coin-auto');
    // Exact amount, recipient and mode are bound to the requested review.
    for(const override of [{destination:'another-recipient'},{amount_sat:70001,total_sat:71001},{fee_sat:-1,total_sat:69999},{request_id:'invalid'}]){
     quoteOverride=override;await page.locator('#cold-destination').fill(fixtures[0].receive_address);await page.locator('#cold-amount').fill('70000');

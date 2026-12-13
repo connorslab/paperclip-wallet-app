@@ -12,12 +12,28 @@
       toolsDialog.dataset.tool = key;
       toolsDialog.querySelectorAll('[data-jam-tool]').forEach(section => { section.hidden = section.dataset.jamTool !== key; });
       if (key === 'bond') renderBondCoins();
-      toolsDialog.showModal();
+      if (!toolsDialog.open) toolsDialog.showModal();
       if (key === 'market') $('jam-market-refresh').click();
       toolsDialog.scrollTop = 0;
       $('jam-tool-close').focus();
     };
   });
+  $('jam-compare').onclick = () => {
+    const minimum = terms()?.minimum_sat;
+    if (!minimum) { $('jam-minimum').focus(); return; }
+    $('jam-market-amount').value = String(minimum);
+    $('jam-market-refresh').click();
+  };
+  $('jam-next-action').onclick = () => {
+    const action = $('jam-next-action').dataset.action;
+    if (action==='bond') panel.querySelector('[data-jam-tool-open=bond]').click();
+    if (action==='fund') {
+      toolsDialog.close();
+      $('jam-receive').focus();
+      $('jam-selected-name').scrollIntoView({block:'center'});
+    }
+    if (action==='refresh') $('jam-refresh').click();
+  };
   $('jam-tool-close').onclick = () => toolsDialog.close();
   new MutationObserver(() => { if (panel.hidden) toolsDialog.close(); }).observe(panel, {attributes:true,attributeFilter:['hidden']});
   new MutationObserver(() => { $('jam-tool-status').textContent = $('jam-status').textContent; })
@@ -509,6 +525,16 @@
     const own = nick && currentBook() && Array.isArray(market.offers) ? market.offers.filter(row => row.maker === nick) : null;
     const status = !recentSession() ? 'Refresh maker status' : running ? 'Maker process running' : 'Maker stopped';
     $('jam-maker-status').textContent = status;
+    $('jam-maker-status').dataset.listed = String(!!own?.length);
+    $('jam-snapshot').textContent = currentBook() ? 'Snapshot · '+new Date(market.book_updated_at*1000).toLocaleTimeString() : '';
+    const minimum = terms()?.minimum_sat;
+    const comparable = currentBook() && market.amount_sat===minimum;
+    $('jam-maker-median').textContent = !minimum ? 'Enter a valid minimum' :
+      !comparable ? 'Check fees at '+amount(minimum) :
+      market.status==='empty' ? 'No eligible bonded offers' :
+      market.median_fee_sat+' sats median at '+amount(minimum);
+    $('jam-compare').disabled = busy || !minimum;
+    $('jam-compare').textContent = comparable ? 'Refresh fees' : 'Compare fees';
     let detail;
     if (!recentSession()) detail = 'Refresh to check whether your maker is running.';
     else if (!running) detail = 'Your maker is stopped.';
@@ -533,8 +559,8 @@
     $('jam-book-excluded').textContent = '';
     const count = $('jam-book-count'); count.textContent = '';
     const stats = $('jam-book-stats'); stats.replaceChildren();
-    if (!market) { count.textContent = 'Loading order book…'; return; }
-    if (!['fresh','empty'].includes(market.status) || !Number.isInteger(market.book_updated_at) || Date.now()/1000-market.book_updated_at > 120) { count.textContent = market.status === 'unavailable' ? 'Order book unavailable. Refresh to try again.' : 'Snapshot is stale. Refresh to see current offers.'; return; }
+    if (!market) { count.textContent = busy ? 'Loading order book…' : 'Select Compare to load fees for this amount.'; return; }
+    if (!currentBook()) { count.textContent = market.status === 'unavailable' ? 'Order book unavailable. Refresh to try again.' : 'Snapshot is stale. Refresh to see current offers.'; return; }
     if (!market.offers) { count.textContent = 'Update your Paperclip host to browse individual offers.'; return; }
     const liquidity = new Map(), bonded = new Set(), rates = [];
     let min = Infinity, max = 0;
@@ -557,19 +583,24 @@
     if ($('jam-book-sort').value === 'maker') rows.sort((a,b)=>a.maker.localeCompare(b.maker));
     marketPage = Math.min(marketPage, Math.max(0, Math.ceil(rows.length/10)-1));
     count.textContent = rows.length+' offers · '+new Set(rows.map(row=>row.maker)).size+' makers'+(rows.length?'':'. No offers match this filter.');
+    if (!rows.length) return;
     const table=document.createElement('table'), header=table.createTHead().insertRow();
     table.setAttribute('aria-label','JoinBlaket offers');
-    for (const title of ['Counterparty','Order ID','Type','Fee','Min. sats','Max. sats','Bond value']) {
+    const titles = ['Counterparty','Order ID','Type','Fee','Min. sats','Max. sats','Bond value'];
+    for (const title of titles) {
       const th=document.createElement('th'); th.scope='col'; th.textContent=title; header.append(th);
     }
     const body=table.createTBody();
     for (const row of rows.slice(marketPage*10,marketPage*10+10)) {
       const tr=body.insertRow(); tr.className='jam-book-offer';
+      tr.classList.toggle('own-offer',row.maker===currentMakerNick());
       const counterparty = row.maker === currentMakerNick() ? row.maker+' · Your offer' : row.maker;
-      for (const value of [counterparty,Number.isSafeInteger(row.order_id)?row.order_id:'—',row.relative?'Relative':'Fixed',row.relative?(Number(row.fee)*100).toFixed(4)+'%':amount(row.fee),row.min_sat.toLocaleString(),row.max_sat.toLocaleString(),row.bond_verified && typeof row.bond_value==='string' && /^[0-9]{1,78}$/.test(row.bond_value)?BigInt(row.bond_value).toLocaleString():row.bond_verified?'Verified':'—']) tr.insertCell().textContent=value;
+      for (const value of [counterparty,Number.isSafeInteger(row.order_id)?row.order_id:'—',row.relative?'Relative':'Fixed',row.relative?(Number(row.fee)*100).toFixed(4)+'%':amount(row.fee_sat),row.min_sat.toLocaleString(),row.max_sat.toLocaleString(),row.bond_verified && typeof row.bond_value==='string' && /^[0-9]{1,78}$/.test(row.bond_value)?BigInt(row.bond_value).toLocaleString():row.bond_verified?'Verified':'—']) {
+        const cell=tr.insertCell(); cell.textContent=value; cell.dataset.label=titles[cell.cellIndex];
+      }
     }
     root.append(table);
-    $('jam-book-pagination').hidden = rows.length === 0;
+    $('jam-book-pagination').hidden = rows.length <= 10;
     $('jam-book-page').textContent = (marketPage+1)+' / '+Math.max(1,Math.ceil(rows.length/10));
     $('jam-book-prev').disabled = busy || marketPage === 0; $('jam-book-next').disabled = busy || (marketPage+1)*10 >= rows.length;
     $('jam-book-excluded').textContent = market.excluded_offer_count ? market.excluded_offer_count+' unsupported or malformed offers excluded.' : '';
@@ -587,10 +618,15 @@
   $('jam-book-prev').onclick = () => { marketPage=Math.max(0,marketPage-1); renderOrderBook(); $('jam-book-count').scrollIntoView({block:'center'}); };
   $('jam-book-next').onclick = () => { marketPage++; renderOrderBook(); $('jam-book-count').scrollIntoView({block:'center'}); };
   setInterval(renderMarket,15000);
+  $('jam-book-apply').onclick = () => $('jam-market-refresh').click();
+  $('jam-market-amount').onkeydown = event => { if (event.key==='Enter') $('jam-book-apply').click(); };
   $('jam-market-refresh').onclick = () => work(async () => {
     const ticket = generation, grant = authorization;
     let comparison = Number($('jam-market-amount').value);
-    if (!/^[0-9]+$/.test($('jam-market-amount').value) || !Number.isSafeInteger(comparison) || comparison < 27300 || comparison > 2100000000000000) { comparison = 100000; $('jam-market-amount').value = String(comparison); }
+    if (!/^[0-9]+$/.test($('jam-market-amount').value) || !Number.isSafeInteger(comparison) || comparison < 27300 || comparison > 2100000000000000) {
+      market = null; renderMarket();
+      throw Error('Enter a CoinJoin amount of at least 27,300 sats.');
+    }
     market = null; marketPage = 0; renderMarket();
     try {
       const [status, book] = await Promise.allSettled([call('status'), call('market', {comparison_sat:comparison})]);
@@ -621,6 +657,8 @@
   }
   function render() {
     const connected = !!session;
+    $('jam-intro').textContent = connected ? 'Select a jar to send or receive. Your main wallet stays separate.' : 'A separate wallet for CoinJoin, with five jars and its own backup.';
+    $('jam-total').textContent = connected ? amount(jars.reduce((sum,jar)=>sum+jar.total_sat,0)) : '';
     $('jam-wallet-name').textContent = authorization?.wallet || '';
     $('jam-connect').hidden = connected; $('jam-dashboard').hidden = !connected; $('jam-refresh').hidden = !connected;
     const jarScroll = $('jam-jars').scrollLeft;
@@ -642,6 +680,9 @@
     if (focusedJar !== undefined) $('jam-jars').querySelector(`[data-jar="${focusedJar}"]`)?.focus({preventScroll:true});
     const jar = jars.find(jar => jar.id === selected);
     if (jar) {
+      $('jam-fund-guide').hidden = jar.confirmed_sat>0;
+      $('jam-fund-guide').textContent = jar.pending_sat ? 'Deposit pending. Wait for confirmation before using these coins.' :
+        'Choose Receive to get an on-chain address. Send XBT to it and wait for confirmation.';
       $('jam-selected-name').textContent = jar.name; $('jam-receive').textContent = 'Receive into ' + jar.name;
       for (const [field, label] of [['confirmed_sat','Confirmed'],['pending_sat','Pending'],['frozen_sat','Frozen'],['bond_sat','Fidelity bonds']]) {
         if (jar[field] === 0 && field !== 'confirmed_sat') continue;
@@ -651,10 +692,11 @@
       }
     }
     const running = session?.maker_running === true;
+    $('jam-progress').hidden = running;
     $('jam-maker-fields').hidden = running; $('jam-maker').textContent = running ? 'Stop maker' : 'Review maker setup';
     const relative = $('jam-fee-mode').value === 'relative', rate = relative ? $('jam-fee').value : null;
     const rateIndex = PaperclipMakerReadiness.rates.indexOf(rate);
-    $('jam-fee-example').textContent = rateIndex >= 0 ? 'At 1,000,000 sats, your fee is ' + PaperclipMakerReadiness.perMillion[rateIndex].toLocaleString() + ' sats.' : '';
+    $('jam-fee-example').textContent = rateIndex >= 0 ? 'At 1,000,000 sats, your fee is ' + PaperclipMakerReadiness.perMillion[rateIndex].toLocaleString() + ' sats.' : 'You earn '+amount(Number($('jam-fee').value))+' per completed CoinJoin.';
     const readiness=PaperclipMakerReadiness.evaluate($('jam-minimum').value,relative ? '0' : $('jam-fee').value,jars,session,needsRefresh,rate);
     const checklist=$('jam-maker-checklist');checklist.replaceChildren();checklist.hidden=running;
     for(const [key,complete,needed] of [
@@ -668,6 +710,12 @@
       item.textContent=(readiness[key]?'Ready: ':'Needed: ')+(readiness[key]?complete:needed);checklist.append(item);
     }
     if (!running) $('jam-maker-next').textContent = PaperclipMakerReadiness.nextStep(readiness);
+    $('jam-progress').value = PaperclipMakerReadiness.completed(readiness);
+    const action = running ? '' : !readiness.fresh || !readiness.server ? 'refresh' : !readiness.terms ? '' :
+      !readiness.funds ? 'fund' : !readiness.bond ? 'bond' : '';
+    $('jam-next-action').hidden = !action;
+    $('jam-next-action').dataset.action = action;
+    $('jam-next-action').textContent = {fund:'View jar funding',bond:'Set up bond',refresh:'Refresh status'}[action] || '';
     $('jam-maker-checks').hidden = running;
     $('jam-maker-readiness').dataset.ready = String(readiness.canStart);
     $('jam-maker-checks-title').textContent = 'Setup checks · '+PaperclipMakerReadiness.completed(readiness)+' of 5';
@@ -725,14 +773,19 @@
   new MutationObserver(() => {
     if (!panel.hidden && token && !authorization && !busy) work(discoverWallets);
   }).observe(panel, {attributes:true, attributeFilter:['hidden']});
-  $('jam-unlock').onclick = () => work(async () => {
+  $('jam-unlock-fields').onsubmit = event => {
+    event.preventDefault();
+    if (busy || panel.hidden || $('jam-unlock-fields').hidden) return;
+    void work(unlockJars);
+  };
+  async function unlockJars() {
     const wallet = $('jam-wallet').value, password = $('jam-password').value, bip39_passphrase = $('jam-passphrase').value;
     $('jam-password').value = ''; $('jam-passphrase').value = '';
     const result = await call('unlock', {wallet, password, bip39_passphrase});
     if (result.walletname !== wallet || typeof result.token !== 'string' || !result.token) throw new Error('Jam did not unlock the selected wallet.');
     authorization = {wallet, token: result.token};
     if (wallet === pendingSetup) openBackup(wallet); else await refresh();
-  });
+  }
   $('jam-payments-load').onclick = () => work(async () => {
     const result = await call('payments');
     if (!Array.isArray(result.payments) || result.payments.length > 100 || new Set(result.payments.map(row => row.id)).size !== result.payments.length)
@@ -800,10 +853,12 @@
           (capacity.status === 'variable' ? ' Jam varies the advertised size. A lower minimum gives it more room.' : '');
       }
     }
-    const review = stopping ? 'Stop the maker running on your Jam server?' :
-      'Start your Jam maker? Minimum CoinJoin: ' + amount(values.minimum_sat) + '. Your fee: ' + feeLabel(values) +
-      '. '+capacityNote+' Your server will try to publish the offer.';
-    if (!await window.PaperclipReview.ask(review)) return;
+    if (!toolsDialog.open || toolsDialog.dataset.tool!=='settings' || panel.hidden || !authorization || ticket!==generation) return;
+    const approved = stopping ? await window.PaperclipReview.ask('Stop the maker running on your Jam server?') :
+      await window.PaperclipReview.summary({title:'Start maker?',rows:[
+        ['Jars wallet',wallet],['Minimum CoinJoin',amount(values.minimum_sat)],['Your fee',feeLabel(values)]
+      ],notice:capacityNote+' Your server will try to publish the offer. Check the order book to see whether it is listed.'});
+    if (!approved || !toolsDialog.open || toolsDialog.dataset.tool!=='settings') return;
     if (!authorization || wallet !== authorization.wallet || token !== identity || ticket !== generation || document.hidden || panel.hidden) return;
     needsRefresh = true;
     await call(stopping ? 'stop_maker' : 'start_maker', stopping ? {} : values); await refresh();

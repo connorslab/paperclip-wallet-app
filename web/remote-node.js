@@ -23,6 +23,7 @@
     changed(); saved = null; records = []; busy = false; loading = false;
     $('node-connect').reset(); $('node-pay').reset(); $('node-receive').reset(); $('node-credential').required = true; $('node-credential').placeholder = '';
     $('node-credential').value = ''; $('node-content').hidden = true; $('node-setup').open = true;
+    connectionHints();
     $('node-recovery').open = false;
     $('node-title').textContent = 'Connect a node'; $('node-status').textContent = 'Connect your node to get started.';
     PaperclipReceive.clear('node-request'); $('node-request').textContent = ''; $('node-copy').hidden = true; $('node-payments').replaceChildren();
@@ -32,10 +33,11 @@
   function connection(value) {
     if (!['cln', 'lnd'].includes(value.implementation) || !/^(02|03)[a-f0-9]{64}$/i.test(value.node_id || '')) throw new Error('The server returned an invalid node identity.');
     saved = value;
-    $('node-kind').value = value.implementation; $('node-kind').dispatchEvent(new Event('change'));
+    $('node-kind').value = value.implementation;
     $('node-endpoint').value = value.endpoint; $('node-pins').value = value.certificate_sha256 || '';
     $('node-tor').checked = value.use_tor === true; $('node-receive-only').checked = value.receive_only === true;
     $('node-credential').value = ''; $('node-credential').required = false; $('node-credential').placeholder = 'Saved securely · enter to replace'; $('node-content').hidden = false; $('node-setup').open = false;
+    connectionHints();
     $('node-open-pay').hidden = saved.receive_only === true;
     $('node-title').textContent = value.alias || (value.implementation === 'cln' ? 'Core Lightning' : 'XBT LND');
   }
@@ -96,7 +98,20 @@
     } catch (error) { if (current(context)) $('node-status').textContent = error.message; }
     finally { if (currentWallet(context.wallet)) { loading = false; updateControls(); } }
   }
-  $('node-kind').onchange = () => { $('node-credential-label').firstChild.textContent = $('node-kind').value === 'cln' ? 'Access rune' : 'Macaroon (hex)'; };
+  function connectionHints() {
+    const cln = $('node-kind').value === 'cln', tor = $('node-tor').checked;
+    const access = $('node-receive-only').checked;
+    $('node-route').textContent = (cln ? 'CLN' : 'LND')+' · '+(tor ? 'Tor' : 'Direct')+' · '+(access ? 'Receive only' : 'Send & receive');
+    $('node-credential-label').firstChild.textContent = cln ? 'Access rune' : 'Macaroon (hex)';
+    $('node-endpoint').placeholder = tor ? 'http://…onion:port' : cln ? 'https://node.local:8180' : 'https://node.local:8080';
+    $('node-endpoint-help').textContent = tor ? 'Use the REST address from your node. Only onion addresses can use HTTP over Tor.' :
+      cln ? 'Use your CLN REST URL with HTTPS. For an onion address, enable Tor.' :
+      'Use the LND HTTPS REST port, not the gRPC port. Enable Tor for onion addresses.';
+    $('node-access-help').textContent = access ? 'Paperclip blocks sends. Restrict the '+(cln?'rune':'macaroon')+' on your node as well.' :
+      'Use a limited '+(cln?'rune':'macaroon')+' for Lightning payments. Your wallet server stores it after verification.';
+  }
+  for (const id of ['node-kind','node-tor','node-receive-only']) $(id).onchange = connectionHints;
+  connectionHints();
   $('node-recovery-reopen').onclick = () => load();
   $('node-recovery-review').onclick = event => act(event.target, 'Checking older records without contacting the node…', async context => {
     const here = () => current(context) && !document.querySelector('[data-screen=node]').hidden;

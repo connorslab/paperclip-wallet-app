@@ -54,7 +54,8 @@ window.PaperclipReview = (() => {
       if (notice) content.append(element('p', notice, 'send-notice'));
       return open(content, title);
     },
-    bridgeOffer(review) {
+    bridgeOffer(review) { return this.summary(review); },
+    summary(review) {
       const content = element('div', '', 'withdrawal-review');
       const details = element('dl', '', 'jam-payment-costs');
       for (const [label, value] of review.rows) {

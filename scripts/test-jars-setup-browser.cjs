@@ -54,7 +54,9 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    await page.emulateMedia({reducedMotion:'reduce'});
    if(process.env.SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,`jars-create-${width}.png`),fullPage:true});
    await page.locator('#jam-create-name').fill('Test-Jars');await page.locator('#jam-create-password').fill(password);await page.locator('#jam-create-confirm').fill(password);
-   await page.locator('#jam-create').click();await page.getByRole('button',{name:'Go back',exact:true}).click();assert.equal(creates,0);
+   await page.locator('#jam-create').click();
+   if(process.env.SCREENSHOT_DIR)await page.locator('.review-sheet').screenshot({path:path.join(process.env.SCREENSHOT_DIR,'jars-create-review-'+width+'.png')});
+   await page.getByRole('button',{name:'Go back',exact:true}).click();assert.equal(creates,0);
    await page.locator('#jam-create').click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
    await page.waitForFunction(()=>document.querySelector('#jam-status').textContent.includes('Creation may have finished'));
    assert.equal(creates,1);assert.equal(await page.locator('#jam-create-password').inputValue(),'');assert(await page.locator('#jam-create').isDisabled());
@@ -81,6 +83,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    const bounds=await page.locator('#jam-backup-dialog').boundingBox();assert(bounds.x>=0&&bounds.width<=width,'Backup fits viewport');
    assert(await page.evaluate(()=>![...Object.values(sessionStorage),...Object.values(localStorage)].some(value=>value.includes('synthetic-password')||value.includes('fixture fixture'))),'Recovery secrets must not enter browser storage');
    await page.locator('#jam-backup-next').click();assert.equal(await page.locator('#jam-backup-words li').count(),0);assert(await page.locator('#jam-backup-finish').isDisabled());
+   if(process.env.SCREENSHOT_DIR)await page.locator('#jam-backup-dialog').screenshot({path:path.join(process.env.SCREENSHOT_DIR,'jars-backup-check-'+width+'.png')});
    for(const field of await page.locator('#jam-backup-challenges input').all())await field.fill('wrong');
    assert(await page.locator('#jam-backup-finish').isDisabled());
    for(const field of await page.locator('#jam-backup-challenges input').all())await field.fill('fixture');

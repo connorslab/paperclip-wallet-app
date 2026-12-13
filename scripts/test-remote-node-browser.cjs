@@ -52,9 +52,22 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    await page.goto('http://wallet.test/');await unlock();
    await page.locator('#node-status').filter({hasText:'Connect CLN'}).waitFor();
    assert(await page.locator('#node-credential').evaluate(input=>input.required));
-   await page.locator('#node-kind').selectOption(implementation);await page.locator('#node-endpoint').fill('https://node.local:8180');await page.locator('#node-credential').fill('ab'.repeat(32));await page.locator('#node-pins').fill('04'.repeat(32));
+   const capture = async name => {
+    if(!process.env.PAPERCLIP_SCREENSHOT_DIR)return;
+    fs.mkdirSync(process.env.PAPERCLIP_SCREENSHOT_DIR,{recursive:true});
+    await page.screenshot({path:path.join(process.env.PAPERCLIP_SCREENSHOT_DIR,name+'-'+implementation+'-'+width+'.png'),fullPage:true,animations:'disabled'});
+   };
+   await page.locator('#node-kind').selectOption(implementation);
+   assert.match(await page.locator('#node-credential-label').innerText(),implementation==='lnd'?/Macaroon/:/rune/);
+   await capture('node-entry');
+   await page.check('#node-tor');await page.check('#node-receive-only');
+   assert.match(await page.locator('#node-route').innerText(),/Tor · Receive only/);
+   await capture('node-tor');
+   await page.uncheck('#node-tor');await page.uncheck('#node-receive-only');
+   await page.locator('#node-endpoint').fill('https://node.local:8180');await page.locator('#node-credential').fill('ab'.repeat(32));await page.locator('#node-pins').fill('04'.repeat(32));
    await page.getByRole('button',{name:'Verify and save connection'}).click();await page.locator('#node-status').filter({hasText:'verified and saved'}).waitFor();assert.equal(await page.locator('#node-credential').inputValue(),'');assert.equal(await page.locator('#node-credential').evaluate(input=>input.required),false);
    await page.locator('#node-refresh').click();await page.locator('#node-status').filter({hasText:'Connected ·'}).waitFor();assert.equal(await page.locator('#node-balance').textContent(),'0 sats');assert.match(await page.locator('#node-balance-detail').textContent(),/230,000 sats/);
+   await capture('node-connected');
    failedRefresh=true;await page.locator('#node-refresh').click();await page.locator('#node-status').filter({hasText:'certificate'}).waitFor();assert.equal(await page.locator('#node-balance').textContent(),'Unavailable');failedRefresh=false;
    await page.locator('#node-open-pay').click();
    await page.locator('#node-destination').fill('lno1fixture');

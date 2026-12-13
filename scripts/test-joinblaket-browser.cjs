@@ -131,11 +131,24 @@ for(const item of bookCases) {
    await page.locator('#jam-unlock-fields').waitFor({state:'visible'});
    assert.equal(await page.locator('#jam-create-panel').evaluate(el=>el.open),false,'Existing wallets default to unlock');
    assert.equal(await page.locator('#jam-connect a[href]').count(),0);
+   const captureStage = async (name,selector) => {
+    if (!process.env.SCREENSHOT_DIR) return;
+    const options={path:path.join(process.env.SCREENSHOT_DIR,name+'-'+width+'.png'),animations:'disabled'};
+    if (selector) await page.locator(selector).screenshot(options);
+    else await page.screenshot({...options,fullPage:!await page.locator('dialog[open]').count()});
+   };
+   await captureStage('jars-login');
    await page.locator('#jam-password').fill('fixture-password');
    await page.locator('#jam-unlock-fields summary').click();
    await page.locator('#jam-passphrase').fill('fixture-passphrase');
-   await page.locator('#jam-unlock').click();
+   if(width===1280) await page.locator('#jam-unlock').click();
+   else {
+    const input=page.locator(width===390?'#jam-passphrase':'#jam-password');
+    await input.press('Enter');
+    await page.locator('#jam-unlock-fields').evaluate(form=>form.requestSubmit());
+   }
    await page.locator('#jam-dashboard').waitFor({state:'visible'});
+   assert.equal(actions.filter(op=>op==='unlock').length,1);
    assert.equal(await page.locator('#jam-password').inputValue(),'');
    assert.equal(await page.locator('#jam-passphrase').inputValue(),'');
    assert.equal(await page.locator('.jam-jar').count(),5);
@@ -156,8 +169,16 @@ for(const item of bookCases) {
    await page.locator('#jam-fee-mode').selectOption('relative');
    assert.equal(await page.locator('#jam-fee').inputValue(),'0.00005');
    await page.getByText('At 1,000,000 sats, your fee is 50 sats.',{exact:true}).waitFor();
+   await page.locator('#jam-compare').click();
+   await page.locator('#jam-maker-median').filter({hasText:'75.5 sats median'}).waitFor();
+   assert.equal(await page.locator('#jam-fee').inputValue(),'0.00005');
+   await captureStage('maker-compare','#jam-tools-dialog');
+   await page.locator('#jam-next-action').click();
+   assert.equal(await page.locator('#jam-tools-dialog').getAttribute('data-tool'),'bond');
    await openTool('market');
    await page.waitForSelector('#jam-book-offers tbody tr');
+   assert.match(await page.locator('.jam-book-offer td:nth-child(4)').first().innerText(),/100 sats/);
+   await captureStage('jars-orderbook');
    await page.locator('#jam-book-search').fill('Synthetic11');
    assert.equal(await page.locator('#jam-book-offers tbody tr').count(),1);
    await page.locator('#jam-book-search').fill('');
@@ -190,6 +211,7 @@ for(const item of bookCases) {
    await page.locator('#jam-book-eligible').check();
    await page.locator('#jam-book-find-own').click();
    assert.match(await page.locator('#jam-book-offers tbody').textContent(),/J5Synthetic11 · Your offer/);
+   await captureStage('jars-listed');
    makerNick='j5Synthetic11';
    await page.locator('#jam-market-refresh').click();
    await page.locator('#jam-book-own').filter({hasText:'No matching offer from'}).waitFor();
@@ -375,6 +397,7 @@ for(const item of bookCases) {
      assert.equal(await page.locator('#jam-selected-name').textContent(),jars[jar].name);
      await page.locator('#jam-receive').click();
      await page.waitForFunction(id=>document.querySelector('#jam-address').textContent.includes('bc1qsyntheticdisplayonly'+id),jar);
+     if(jar===0) await captureStage('jars-receive');
     }
     if(account) {
      const blocked=await page.evaluate(async()=>{try{await api('onchain/send',{amount_sat:1});return false;}catch(error){return error.message.includes('hot wallet');}});
@@ -392,6 +415,7 @@ for(const item of bookCases) {
    assert.match(await page.locator('#jam-maker-readiness').textContent(),/Set up and fund a fidelity bond/);
    await openTool('settings');
    await page.locator('#jam-maker-checks summary').click();
+   await captureStage('maker-checks','#jam-tools-dialog');
    await page.getByText('Ready: Amount and fee valid',{exact:true}).waitFor();
    await page.locator('#jam-maker-checks summary').click();
    assert(await page.locator('#jam-maker').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('#jam-market-panel')) & Node.DOCUMENT_POSITION_FOLLOWING)),'Review action precedes optional market help');
@@ -411,6 +435,7 @@ for(const item of bookCases) {
    await page.locator('#jam-bond-review').click();
    assert.equal(actions.filter(action=>action==='bond_address').length,0);
    await page.locator('#jam-bond-coins input').check();
+   await captureStage('bond-choose','#jam-tools-dialog');
    await page.locator('#jam-bond-review').click();
    await page.locator('#jam-send-dialog').waitFor();
    assert(await page.locator('#jam-send-address').isHidden());
@@ -418,6 +443,7 @@ for(const item of bookCases) {
    assert.match(await page.locator('#jam-send-mode').textContent(),/200,000 sats/);
    await page.locator('#jam-send-prepare').click();
    await page.locator('#jam-send-commit').waitFor();
+   await captureStage('bond-review','#jam-send-dialog');
    assert.equal(await page.locator('#jam-send-hero').textContent(),'199,850 sats');
    assert.match(await page.locator('#jam-send-costs').textContent(),/150 sats/);
    await page.locator('#jam-send-close').click();
@@ -446,7 +472,9 @@ for(const item of bookCases) {
    await page.locator('#jam-status').filter({hasText:'minimum must be lower'}).waitFor();
    assert(!actions.includes('start_maker'));
    capacityStatus='unsupported';
+   await captureStage('maker-capacity','#jam-tools-dialog');
    await page.locator('#jam-maker').click();
+   await captureStage('maker-review','.review-sheet');
    await page.getByRole('button',{name:'Confirm',exact:true}).click();
    await page.waitForFunction(()=>document.querySelector('#jam-status').textContent.includes('Synthetic'));
    assert.equal(actions.filter(action=>action==='start_maker').length,1);

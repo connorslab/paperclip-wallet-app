@@ -588,15 +588,16 @@ $('chain-send').onsubmit = event => { event.preventDefault(); run(event.submitte
   const destination = $('chain-destination').value.trim(), maximum=$('chain-max').checked, entered=maximum?null:sats('chain-amount');
   if (!destination) throw new Error('Enter an XBT address.');
   const context = walletContext();
-  const unchanged=()=>currentWallet(context)&&token&&$('chain-destination').value.trim()===destination&&$('chain-max').checked===maximum&&(maximum||sats('chain-amount')===entered);
-  const quote = await api('onchain/send/prepare', maximum?{destination,send_max:true}:{destination,amount_sat:entered});
+  const selection = PaperclipLedger.coinReview();
+  const unchanged=()=>selection.unchanged()&&currentWallet(context)&&token&&$('chain-destination').value.trim()===destination&&$('chain-max').checked===maximum&&(maximum||sats('chain-amount')===entered);
+  const quote = await api('onchain/send/prepare', {destination,...selection.fields,...(maximum?{send_max:true}:{amount_sat:entered})});
   if (!unchanged()) throw new Error('Payment changed. Review again.');
   const amount=quote.amount_sat;
   if (quote.destination !== destination || !Number.isSafeInteger(amount) || amount<=0 || (!maximum&&amount!==entered) || (maximum&&quote.send_max!==true) || !/^[0-9a-f]{64}$/.test(quote.request_id) ||
       !Number.isSafeInteger(quote.fee_sat) || quote.fee_sat < 0 || !Number.isSafeInteger(quote.total_sat) || quote.total_sat !== amount + quote.fee_sat) throw new Error('Could not verify the complete payment cost. No payment was sent.');
   if (!await PaperclipReview.payment({
     title:'Review on-chain payment', route:paymentRoute('On-chain', maximum), amount:satText(amount), xbtSats:amount,
-    costs:[['Network fee', satText(quote.fee_sat)], ['Total debit', satText(quote.total_sat),quote.total_sat]],
+    costs:[...selection.costs(quote,maximum), ['Network fee', satText(quote.fee_sat)], ['Total debit', satText(quote.total_sat),quote.total_sat]],
     references:[['Recipient address', destination]], notice:'Check the entire address before confirming.'
   })) return;
   if (!unchanged()) throw new Error('Payment changed. Review again.');
@@ -613,6 +614,7 @@ $('chain-send').onsubmit = event => { event.preventDefault(); run(event.submitte
   }
   if (!currentWallet(context)) return;
   const matches = typeof result?.txid === 'string' && result.txid === quote.request_id;
+  PaperclipLedger.clearCoins();
   $('chain-result').textContent = matches ? result.txid : '';
   $('chain-destination').value = ''; $('chain-amount').value = ''; globalThis.PaperclipUSD?.drafts();
   $('chain-max').checked=false;$('chain-max').onchange();

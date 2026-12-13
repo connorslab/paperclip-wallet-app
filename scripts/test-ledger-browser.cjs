@@ -76,13 +76,20 @@ async function check(browser, platform, width) {
   const page = await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce'});
   page.setDefaultTimeout(7000);
   const errors = [], writes = [];
-  let invalid = false, extra = [], prices = 0;
+  let wrongInputs = false, invalid = false, extra = [], prices = 0;
   const mainnet = width !== 390;
   page.on('pageerror',error => errors.push(error.message));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.hostname !== 'wallet.test') return route.abort();
     if (url.pathname.startsWith('/api/')) {
+      if (url.pathname === '/api/v1/onchain/send/prepare') {
+        const draft = route.request().postDataJSON();
+        assert.deepEqual(draft.inputs,[coins[0].outpoint,coins[3].outpoint]);
+        const amount_sat = draft.send_max ? values[0]+values[3]-100 : draft.amount_sat;
+        return route.fulfill({json:{...draft,inputs:wrongInputs?[coins[0].outpoint,coins[1].outpoint]:draft.inputs.slice().reverse(),
+          request_id:digest('review'),amount_sat,fee_sat:100,total_sat:amount_sat+100}});
+      }
       if (route.request().method() !== 'GET') writes.push(url.pathname);
       if (url.pathname === '/api/xbt-usd') {
         prices++;
@@ -109,7 +116,7 @@ async function check(browser, platform, width) {
   async function capture(name) {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), name+' overflows at '+width);
     if (process.env.SCREENSHOT_DIR) {
-      await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR, name+'-'+width+'.png'),fullPage:true});
+      await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR, name+'-'+width+'.png'),fullPage:!name.startsWith('coin-') || name==='coin-send'});
     }
   }
   await page.goto('https://wallet.test/');
@@ -139,6 +146,46 @@ async function check(browser, platform, width) {
   await page.locator('.inventory-row').first().waitFor();
   assert.equal(await page.locator('.inventory-row').count(),6);
   await capture('utxos');
+  await page.click('#ledger-choose');
+  const choices=page.locator('#coin-list input');
+  await choices.first().waitFor();
+  assert.equal(await page.locator('#coin-list input:disabled').count(),2);
+  assert(await page.locator('#coin-apply').isDisabled());
+  await choices.first().check();
+  await page.fill('#coin-search',coins[3].outpoint);
+  await choices.first().check();
+  await page.fill('#coin-search','');
+  assert.match(await page.innerText('#coin-total'),/2 coins · 1,460,500 sats/);
+  await capture('coin-selection');
+  await page.click('#coin-apply');
+  await page.fill('#chain-amount','120000');
+  await page.fill('#chain-destination',addresses[1].address);
+  await capture('coin-send');
+  const review=page.getByRole('button',{name:'Review on-chain payment'});
+  wrongInputs=true;
+  await review.click();
+  await page.locator('#status').filter({hasText:'Could not verify the selected coins'}).waitFor();
+  assert(await page.locator('.review-sheet').isHidden());
+  wrongInputs=false;
+  await review.click();
+  await page.locator('.review-sheet').waitFor();
+  assert.match(await page.innerText('.review-content'),/1,340,400 sats/);
+  await capture('coin-review');
+  await page.click('.review-sheet .review-actions .secondary');
+  await page.check('#chain-max');
+  await review.click();
+  await page.locator('.review-sheet').waitFor();
+  assert.match(await page.innerText('.review-content'),/1,460,400 sats/);
+  await capture('coin-max');
+  await page.click('.review-sheet .review-actions .secondary');
+  await page.click('#chain-choose');
+  await page.click('#coin-auto');
+  assert.equal(await page.innerText('#chain-coins'),'Automatic');
+  await page.uncheck('#chain-max');
+  await page.fill('#chain-amount','');await page.fill('#chain-destination','');
+  await page.click('.view-nav [data-view=overview]');
+  await page.click('[data-ledger=coins]');
+  await page.locator('.inventory-row').first().waitFor();
   await page.selectOption('#ledger-filter','Immature');
   assert.equal(await page.locator('.inventory-row').count(),1);
   await page.locator('.inventory-row summary').click();

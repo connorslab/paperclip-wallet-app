@@ -15,6 +15,7 @@
     $('cold-ark-recovery').hidden=!hardwareArkEnabled;
     if(boarding)$('cold-max').checked=false;
     $('cold-destination').closest('label').hidden=boarding;$('cold-destination').required=!boarding;
+    $('cold-source').hidden=boarding;
     $('cold-max').closest('label').hidden=boarding;
     document.querySelectorAll('#cold-send .own-wallet-transfer').forEach(row=>row.hidden=boarding);
     $('cold-ark-detail').hidden=!boarding;
@@ -38,6 +39,7 @@
   function clearSigning() {
     pending=null;signed=null;qrFrames=[];frame=0;collector=new PaperclipSigningQR.Collector();
     $('signing-qr').replaceChildren();$('signed-text').value='';$('signing-review').textContent='';$('signing-status').textContent='';$('signing-progress').textContent='';
+    globalThis.PaperclipLedger?.clearCoins();
     $('cold-send').reset();stopCamera();controls();
   }
   function cancelRequest() {
@@ -273,15 +275,16 @@
   $('pair-use').onclick=()=>{if(paired){$('pair-confirmation').hidden=true;void choose(paired);}};
   $('cold-history-refresh').onclick=()=>void work('cold-history-status',refresh);
   $('cold-receive').onclick=()=>void work('cold-relay',async()=>{const result=await call('address');$('cold-address').textContent=result.address;PaperclipReceive.show('cold-address',result.address,'Receive to '+selected.label);});
-  $('cold-max').onchange=controls;$('cold-purpose').onchange=()=>{PaperclipReview.cancel();controls();};
+  $('cold-max').onchange=controls;$('cold-purpose').onchange=()=>{PaperclipReview.cancel();PaperclipLedger.clearCoins();controls();};
   $('cold-send').onsubmit=event=>{event.preventDefault();void work('signing-status',async()=>{
     if(!selected||selected.kind!=='hardware')throw new Error('Select a QR signing wallet first.');
     const context=walletContext(),boarding=$('cold-purpose').value==='ark',destination=$('cold-destination').value.trim(),maximum=!boarding&&$('cold-max').checked,amount=$('cold-amount').value;
     if(boarding&&!hardwareArkEnabled)throw new Error('Update your wallet host before boarding with a QR signer.');
     if(!boarding&&!destination)throw new Error('Enter a recipient address.');
     if(!maximum&&(!/^[1-9][0-9]*$/.test(amount)||!Number.isSafeInteger(Number(amount))))throw new Error('Enter a whole number of sats.');
-    const unchanged=()=>currentWallet(context)&&token&&($('cold-purpose').value==='ark')===boarding&&$('cold-destination').value.trim()===destination&&$('cold-max').checked===maximum&&(maximum||$('cold-amount').value===amount);
-    const result=await call(boarding?'ark_prepare':'prepare',boarding?{amount_sat:Number(amount)}:maximum?{destination,send_max:true}:{destination,amount_sat:Number(amount)});
+    const selection=PaperclipLedger.coinReview();
+    const unchanged=()=>selection.unchanged()&&currentWallet(context)&&token&&($('cold-purpose').value==='ark')===boarding&&$('cold-destination').value.trim()===destination&&$('cold-max').checked===maximum&&(maximum||$('cold-amount').value===amount);
+    const result=await call(boarding?'ark_prepare':'prepare',boarding?{amount_sat:Number(amount)}:{destination,...selection.fields,...(maximum?{send_max:true}:{amount_sat:Number(amount)})});
     if(!unchanged())throw new Error('Payment changed. Review again.');
     if(result.account!==selected.id||(!boarding&&result.destination!==destination)||boarding&&(result.kind!=='ark_board'||typeof result.destination!=='string'||!result.destination)||!maximum&&result.amount_sat!==Number(amount)||maximum&&result.send_max!==true||
       !/^[0-9a-f]{64}$/.test(result.request_id)||![result.amount_sat,result.fee_sat,result.total_sat].every(Number.isSafeInteger)||result.amount_sat<=0||result.fee_sat<0||
@@ -290,7 +293,7 @@
     const summary=boarding?'From: '+selected.label+'\nTo: '+(hotProfiles.find(p=>p.id===hotId)?.label||'Main wallet')+' · Ark\n\nFunding address: '+result.destination+'\nBoard amount: '+sats(result.amount_sat)+'\nNetwork fee: '+sats(result.fee_sat)+'\nRecovery reserve: '+sats(result.reserve_sat)+'\nNet Ark amount: '+sats(result.net_sat)+'\nTotal debit: '+sats(result.total_sat)+'\n\nThe receiving hot wallet will control these Ark funds. Back it up before continuing.':selected.label+(maximum?' \u00b7 Send Max':'')+'\n\nRecipient: '+result.destination+'\nAmount: '+sats(result.amount_sat)+'\nNetwork fee: '+sats(result.fee_sat)+'\nTotal debit: '+sats(result.total_sat);
     if(!await (boarding?PaperclipReview.boarding(result,selected.label,hotProfiles.find(p=>p.id===hotId)?.label||'Main wallet'):PaperclipReview.payment({
       title:'Review signing request', route:paymentRoute(selected.label,maximum), amount:sats(result.amount_sat), xbtSats:result.amount_sat,
-      costs:[['Network fee',sats(result.fee_sat)],['Total debit',sats(result.total_sat),result.total_sat]],
+      costs:[...selection.costs(result,maximum),['Network fee',sats(result.fee_sat)],['Total debit',sats(result.total_sat),result.total_sat]],
       references:[['Recipient address',destination]], notice:'Next, scan the request with your signer. You will review the signed transaction before broadcast.'
     }))){if(currentWallet(context)&&token)await call('cancel');return;}
     if(!unchanged())throw new Error('Payment changed. Review again.');
@@ -427,5 +430,5 @@
     if($('wallet').hidden){generation++;selected=null;accounts=[];cancelRequest();clearWalletView();$('pair-form').reset();$('pair-confirmation').hidden=true;$('wallet-account-status').textContent='';document.body.classList.remove('qr-account-active');renderAccounts();}
     else void load().catch(()=>{$('wallet-account-status').textContent='Could not load QR wallets. Open Manage wallets to retry.';});
   }).observe($('wallet'),{attributes:true,attributeFilter:['hidden']});
-  window.PaperclipAccounts={scanPayment:callback=>void scan(false,callback),get hotProfiles(){return hotProfiles.map(p=>({...p}));},get hotProfileId(){return hotId;},restoreHot,get selectedId(){return selected?.id||'';},get generation(){return generation;},restore,refresh,busyChanged:controls};
+  window.PaperclipAccounts={scanPayment:callback=>void scan(false,callback),get hotProfiles(){return hotProfiles.map(p=>({...p}));},get hotProfileId(){return hotId;},restoreHot,get canSelectCoins(){return !pending&&selected?.kind!=='watch';},get selectedId(){return selected?.id||'';},get generation(){return generation;},restore,refresh,busyChanged:controls};
 })();

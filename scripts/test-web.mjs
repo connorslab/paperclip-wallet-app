@@ -15,7 +15,7 @@ function fixture(network, lightningEnabled = true, empty = false) {
     return elements.get(id);
   };
   let failPath = null;
-  const context = vm.createContext({crypto:webcrypto, window: {addEventListener() {}}, PaperclipReview: {ask: async () => true, cancel() {},
+  const context = vm.createContext({crypto:webcrypto, window: {addEventListener() {}}, PaperclipLedger: {walletUpdated() {},coinReview: () => ({fields:{},unchanged:()=>true,costs:()=>[]}),clearCoins() {}}, PaperclipReview: {ask: async () => true, cancel() {},
     payment({route, amount, costs, references = [], notice}) {
       return this.ask([route,amount,...costs.map(parts=>parts.join(': ')),...references.flat(),notice].join('\n'));
     }}, PaperclipReceive: {show() {}, clear() {}}, document: {addEventListener() {}, querySelectorAll() { return []; }, getElementById: element, createElement: () => ({textContent:'',append() {}})}, confirm: () => true, URL, btoa, AbortController, setTimeout, clearTimeout, setInterval: () => {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
