@@ -18,6 +18,21 @@ place.
 2. Update the Paperclip Wallet card on the [Start9 registry page](https://start9.paperclip-xbt.xyz/) and the StartOS section of the [wallet directory](https://paperclip-xbt.xyz/wallet/). The registry upload leaves the public page unchanged.
 3. Open both pages without signing in. Check the package revision and beta number. Follow the release links and verify that both pages point to the same GitHub release and signed downloads.
 
+## Web wallet beta 9, December 13, 2026
+
+[Shared UI and payment code](https://github.com/connorslab/paperclip-wallet-app/commit/cc9d7c43a1a3096a88aec969f4f8b485d0f77ce6) · [Browser tests](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49135437062) · [Wallet downloads](https://paperclip-xbt.xyz/wallet/)
+
+The on-chain Send page keeps the recipient and amount alongside the funding summary on wide screens. Use **Choose coins** to spend specific confirmed outputs. Send Max deducts the miner fee from that selection. Review shows the number of inputs, change, fee and total. Pending and immature outputs remain unavailable. Jars accepts Enter to unlock, shows the next maker setup step and compares fees with the order book. Lightning setup separates node details from credentials and certificate settings.
+
+| Platform | Verification |
+| --- | --- |
+| [StartOS 0.10.0:23](https://github.com/connorslab/paperclip-wallet-startos/releases/tag/v0.10.0-beta.9) | Both [native packages](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49135440921) matched the previous signer. The [upgrade tests](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49140870258) covered revisions 20 and 22 on x86-64 and ARM64, including encrypted Jars recovery. The installed x86-64 upgrade from 20 passed all three health checks. All 30 public web assets matched the reviewed files over trusted HTTPS, and an anonymous wallet lookup returned 401. [Registry submission](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49141742502) succeeded for both architectures. |
+| [Linux 0.2.3](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.9) | The [amd64 Debian package](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49137405888) included the reviewed web files and matched the distribution daemon. An [upgrade from the public 0.2.2 installer](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49141536350) and removal preserved a disposable user data marker. |
+| [Umbrel 0.10.6](https://github.com/connorslab/paperclip-umbrel-app-store/releases/tag/v0.10.0-beta.9) | [AMD64 and ARM64 tests](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49136591043) checked the upgrade, node and Jars discovery, and stopped-volume restores. The [published images](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49141706896) matched all four tested image IDs. Anonymous pulls verified both image indexes and 49 layers. The [community catalog](https://github.com/connorslab/paperclip-umbrel-app-store/commit/bd5871134574f76cd303e3a7b15e02426c7f06b1) retained the provider, proxy rules and volume mappings. |
+| Windows 0.2.3 candidate | The [native installer tests](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49137405955) passed after the local Jars RPC helper began advertising connection closure on authentication rejection. Public distribution requires a publisher signature. Windows remains on 0.2.2 beta 8. |
+
+Nine browser suites ran against the static files retrieved from the upgraded StartOS host using simulated wallets. Eight loopback regtest sends covered fixed amounts and Send Max on SegWit and Taproot in the StartOS and Umbrel configurations. The signed transactions used exactly the selected inputs. Wrong-account selections, invalid or insufficient inputs, changed totals and repeated commits were rejected. These checks used no live funds.
+
 ## Desktop and server beta 8, December 13, 2026
 
 [Wallet directory](https://paperclip-xbt.xyz/wallet/) · [Wallet source](https://github.com/connorslab/paperclip-wallet-app/commit/1c4a2f404b12c3eafe01de1a7baeae8aca2c62a5)
