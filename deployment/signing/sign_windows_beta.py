@@ -17,9 +17,9 @@ def sha256(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 def sign_windows_beta(unsigned, expected, output):
-    approved = 'Paperclip-Wallet-0.2.3-windows-x64.exe'
+    approved = 'Paperclip-Wallet-0.2.4-windows-x64.exe'
     if unsigned.name != approved or output.name != approved:
-        raise ValueError('This signing exception applies only to the 0.2.3 x64 Windows beta installer.')
+        raise ValueError('This signing exception applies only to the 0.2.4 x64 Windows beta installer.')
     if not unsigned.is_file() or sha256(unsigned) != expected:
         raise ValueError('The reviewed unsigned installer checksum does not match.')
     if output.exists() or output.is_symlink():
