@@ -38,14 +38,14 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
         (out / 'hooks/umbrel-jars-start.py').chmod(0o644)
         write(out / 'umbrel-app.yml', {
             'manifestVersion': 1, 'id': app, 'name': 'Paperclip Wallet Beta', 'tagline': 'On-chain, Ark, and Lightning for XBT',
-            'category': 'bitcoin', 'version': '0.10.6', 'port': 38180,
+            'category': 'bitcoin', 'version': '0.10.7', 'port': 38180,
             'description': 'Manage on-chain XBT, Lightning and experimental Ark payments. Connect a compatible XBT node and choose an optional Electrum or Fulcrum indexer. Use small amounts during the beta.',
             'developer': 'Paperclip', 'website': 'https://paperclip-xbt.xyz/wallet/',
             'repo': 'https://github.com/connorslab/paperclip-wallet-app',
             'support': 'https://github.com/connorslab/paperclip-wallet-app/issues',
             'icon': 'https://raw.githubusercontent.com/connorslab/paperclip-wallet-app/main/web/icon.svg', 'dependencies': [], 'gallery': [], 'path': '', 'defaultUsername': '',
             'deterministicPassword': True, 'submitter': 'Paperclip',
-            'releaseNotes': 'Choose which confirmed coins to spend and review the change before sending. The new Send screen keeps your balance and coin selection beside the payment details on desktop. Jars has clearer setup steps, order book comparisons and Enter-to-unlock. Lightning setup separates node details from access settings. Wait for payments and CoinJoins to finish and back up the entire app before updating.'
+            'releaseNotes': 'New wallets show Knots history progress and wait for a verified node. Write down all seed words and retype them before creation. Use HTTPS or Tor for setup. Existing wallets do not need seed entry. Wait for payments and CoinJoins to finish and back up the entire app before updating.'
         })
         write(out / 'docker-compose.yml', {'services': {
             'app_proxy': {'environment': {'APP_HOST': app + '_wallet_1', 'APP_PORT': '3000'}},

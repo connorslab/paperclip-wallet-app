@@ -93,6 +93,23 @@ you close the browser. Keep the blockchain backend and ASP reachable and allow
 for refresh fees. Stopping the service stops maintenance and BOLT12 offer handling.
 Existing manually configured wallets retain their maintenance settings.
 
+## Create a hot wallet
+
+Use HTTPS, the host's Tor onion address, or the local desktop app. If you
+use the installed Knots node, wait for Paperclip to verify the transaction
+history. Setup shows how many blocks remain and checks again automatically.
+
+Choose **Create new wallet**. In a private place, write all 12 or 24 seed
+words on paper in the order shown. Choose **I wrote them down**. Type each
+word from your backup and choose **Verify and create wallet**. If the words
+do not match, choose **Review words**. Never share the words with support.
+
+Setup does not save a wallet until you verify the words. If you cancel,
+hide the page or let the 30-minute timer expire before verification, discard
+the draft backup. If the connection drops after you submit, keep the backup.
+Lock and unlock to check whether the wallet exists before you try again.
+Existing wallets do not ask you to enter the seed after an update.
+
 ## Backup and recovery
 
 Back up the complete app state, including keys, databases, configuration,
@@ -224,7 +241,7 @@ New Umbrel candidates require both `--image` and `--jam-image`, each pinned to a
 verified multi-architecture digest. The image workflow tests the Jars companion
 on each architecture and retains its pin as `jam-image.txt`. Omitting the
 companion is an error; it must not produce a wallet with a dead Jars setup page.
-The Umbrel package version is 0.10.6 and the wallet daemon version is 0.10.0.
+The Umbrel package version is 0.10.7 and the wallet daemon version is 0.10.0.
 If a fresh install reported `Datadir has unexpected contents: /data/wallet/tor`,
 update in place. When the app starts, it moves the existing Tor directory to
 `/data/wallet-tor` within the same persistent volume. If setup is still pending,
