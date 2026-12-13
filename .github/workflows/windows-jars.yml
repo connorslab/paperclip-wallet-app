@@ -14,11 +14,13 @@ concurrency:
 jobs:
   frozen-runtime:
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_DEBUG: 0
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
@@ -158,22 +160,22 @@ jobs:
             windows-native-
       - name: Verify native private files and atomic replacement
         run: cargo +1.91.0 test --locked -p bark-common --lib fs_perms
-      - name: Build the shared daemon with embedded UI and SQLite
-        run: cargo +1.91.0 build --locked -p bark-cli --bin paperclip-walletd --features barkd-web-ui,sqlite-bundled
+      - name: Build the release daemon with embedded UI and SQLite
+        run: cargo +1.91.0 build --release --locked -p bark-cli --bin paperclip-walletd --features barkd-web-ui,sqlite-bundled
       - name: Verify the wallet and frozen Jars share ownership and TLS
         timeout-minutes: 5
         run: |
           $env:PYTHONPATH = "$env:GITHUB_WORKSPACE/deployment/desktop"
-          & $env:JARS_PYTHON deployment/desktop/test_managed_jam.py --python "$env:RUNNER_TEMP/jars-bundle/PaperclipJars/PaperclipJars.exe" --binary target/debug/paperclip-walletd.exe --tor "$env:RUNNER_TEMP/Tor Runtime/tor/tor.exe" -v
+          & $env:JARS_PYTHON deployment/desktop/test_managed_jam.py --python "$env:RUNNER_TEMP/jars-bundle/PaperclipJars/PaperclipJars.exe" --binary target/release/paperclip-walletd.exe --tor "$env:RUNNER_TEMP/Tor Runtime/tor/tor.exe" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PAPERCLIP_NODE_CHECK_EXECUTABLE = "$env:RUNNER_TEMP/jars-bundle/PaperclipJars/PaperclipJars.exe"
-          $env:PAPERCLIP_TEST_WALLET_BINARY = "$env:GITHUB_WORKSPACE/target/debug/paperclip-walletd.exe"
+          $env:PAPERCLIP_TEST_WALLET_BINARY = "$env:GITHUB_WORKSPACE/target/release/paperclip-walletd.exe"
           & $env:JARS_PYTHON deployment/desktop/test_node_setup_client.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package and test the standalone Windows app with Jars
         timeout-minutes: 10
         run: |
-          & $env:JARS_PYTHON deployment/desktop/windows/build_preview.py --binary target/debug/paperclip-walletd.exe --jars "$env:RUNNER_TEMP/jars-bundle/PaperclipJars" --tor-runtime "$env:RUNNER_TEMP/Tor Runtime" --output "$env:RUNNER_TEMP/app with jars" --work "$env:RUNNER_TEMP/app-freeze"
+          & $env:JARS_PYTHON deployment/desktop/windows/build_preview.py --binary target/release/paperclip-walletd.exe --jars "$env:RUNNER_TEMP/jars-bundle/PaperclipJars" --tor-runtime "$env:RUNNER_TEMP/Tor Runtime" --output "$env:RUNNER_TEMP/app with jars" --work "$env:RUNNER_TEMP/app-freeze"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/app with jars/PaperclipLauncherQA/PaperclipLauncherQA.exe" --binary "$env:RUNNER_TEMP/app with jars/PaperclipLauncher/paperclip-walletd.exe" --executable "$env:RUNNER_TEMP/app with jars/PaperclipLauncher/PaperclipLauncher.exe" -v
       - name: Test per-user EXE install, upgrade and removal
@@ -182,7 +184,7 @@ jobs:
           ./deployment/desktop/windows/test-installer.ps1 -Bundle "$env:RUNNER_TEMP/app with jars" -Output "$env:RUNNER_TEMP/installer"
       - uses: actions/upload-artifact@v4
         with:
-          name: unsigned-windows-exe-install-test
+          name: unsigned-windows-exe-release-test
           path: ${{ runner.temp }}/installer/Paperclip-Wallet-0.2.1-windows-x64.exe
           retention-days: 7
           if-no-files-found: error
