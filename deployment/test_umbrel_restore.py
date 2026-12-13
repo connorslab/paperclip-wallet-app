@@ -57,22 +57,38 @@ class EmptyChain(BaseHTTPRequestHandler):
 
 
 def create_wallet(root, binary):
+    from node_tor import arguments
+
     data = root / 'data'
     data.mkdir(mode=0o700)  # Refuse to replace an existing wallet.
     wallet = data / 'wallet'
+    arguments({'BARKD_DATADIR': str(wallet)})
+    state = data / 'wallet-tor/state'
+    state.write_text('fixture')
+    runpy.run_path(str(DEPLOYMENT / 'container-entrypoint.py'))['prepare_auth'](
+        wallet, secrets.token_hex(32))
+    token = (wallet / 'auth_token').read_bytes()
     with ThreadingHTTPServer(('127.0.0.1', 0), EmptyChain) as chain:
         worker = threading.Thread(target=chain.serve_forever, daemon=True)
         worker.start()
         try:
-            subprocess.run([binary, '--datadir', str(wallet), '--no-logfile', '--quiet',
-                            'create', '--force', '--regtest', '--ark', 'http://127.0.0.1:1',
-                            '--esplora', f'http://127.0.0.1:{chain.server_port}'],
-                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            cmd = [binary, '--datadir', str(wallet), '--no-logfile', '--quiet',
+                   'create', '--regtest', '--ark', 'http://127.0.0.1:1',
+                   '--esplora', f'http://127.0.0.1:{chain.server_port}']
+            # Do not mask setup errors with --force. The isolated fixture has
+            # no Ark server, so normal creation must reach the handshake and
+            # roll back, preserving authentication and the Tor guard state.
+            probe = subprocess.run(cmd, capture_output=True, timeout=60)
+            assert probe.returncode and b'Failed to connect to provided server' in probe.stderr
+            assert not any((wallet / name).exists() for name in ('db.sqlite', 'mnemonic'))
+            assert state.read_text() == 'fixture' and (wallet / 'auth_token').read_bytes() == token
+            # Offline creation only for this temporary regtest recovery fixture.
+            subprocess.run(cmd + ['--force'], check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=60)
+            assert state.read_text() == 'fixture' and (wallet / 'auth_token').read_bytes() == token
         finally:
             chain.shutdown()
             worker.join()
-    runpy.run_path(str(DEPLOYMENT / 'container-entrypoint.py'))['prepare_auth'](
-        wallet, secrets.token_hex(32))
 
 
 def fingerprint(data):

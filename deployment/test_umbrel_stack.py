@@ -44,6 +44,8 @@ class FixtureNode(BaseHTTPRequestHandler):
 
 
 def check_wallet():
+    assert Path('/data/wallet-tor/upgrade-test').read_text() == 'upgrade fixture'
+    assert not Path('/data/wallet/tor').exists()
     # Use the same authenticated operation as the web Jars tab. This traverses
     # the external RPC filter during Jam startup and the verified HTTPS handoff.
     token = Path('/data/wallet/auth_token').read_text()
@@ -77,6 +79,14 @@ def run_stack(wallet_image, jam_image):
         # Umbrel upgrades the hooks directory alongside the Compose definition.
         shutil.copytree(out / 'hooks', data / 'hooks')
         subprocess.run([str(out / 'hooks/pre-start')], env=env, check=True)
+        # Simulate the previous package starting Tor before the first wallet.
+        wallet = data / 'data/wallet'
+        legacy = wallet / 'tor'
+        legacy.mkdir(parents=True)
+        marker = legacy / 'upgrade-test'
+        marker.write_text('upgrade fixture')
+        for path in (wallet, legacy, marker):
+            os.chown(path, 1000, 1000)
         model = json.loads((out / 'docker-compose.yml').read_text())
         services = model['services']
         # umbreld consumes app_proxy itself and enforces legacy container names.

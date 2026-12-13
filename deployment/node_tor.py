@@ -10,13 +10,26 @@ def arguments(env):
     if env.get('BARKD_LIGHTNING_TOR_PROXY'):
         return None
     root = Path(env.get('BARKD_DATADIR', '/data/wallet'))
-    for path in (root, root / 'tor'):
+    # The wallet rejects unrecognized contents before create/restore and
+    # cleans up on failure. Keep Tor on the same persistent mount, outside
+    # that boundary. The supervisor runs once before either service starts.
+    legacy = root / 'tor'
+    storage = root.with_name(root.name + '-tor')
+    for path in (root, legacy, storage):
         if path.is_symlink():
             raise ValueError('Tor storage must not be a symbolic link')
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.chmod(0o700)
+        if path.exists() and (not path.is_dir() or path.stat().st_uid != os.geteuid()):
+            raise ValueError('Expected service-owned storage directory')
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root.chmod(0o700)
+    if legacy.exists():
+        if storage.exists():
+            raise ValueError('Conflicting Tor directories. Neither was moved.')
+        legacy.rename(storage)
+    storage.mkdir(mode=0o700, exist_ok=True)
+    storage.chmod(0o700)
     return ['tor', '--RunAsDaemon', '0', '--ClientOnly', '1',
-            '--DataDirectory', str(root / 'tor'), '--SocksPort', '127.0.0.1:9050',
+            '--DataDirectory', str(storage), '--SocksPort', '127.0.0.1:9050',
             '--SocksPolicy', 'accept 127.0.0.1', '--SocksPolicy', 'reject *',
             '--SafeLogging', '1', '--Log', 'err stdout', '--AvoidDiskWrites', '1']
 
