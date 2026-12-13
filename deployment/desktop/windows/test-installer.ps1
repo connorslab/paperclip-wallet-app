@@ -15,7 +15,7 @@ function Run-Installer([string] $Executable) {
     if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $expected) { throw 'Wallet data marker changed.' }
 }
 
-foreach ($version in '0.2.1','0.2.2') {
+foreach ($version in '0.2.2','0.2.3') {
     & $compiler "/DBundle=$Bundle" "/DOutput=$Output" "/DAppVersion=$version" "$PSScriptRoot\Paperclip.iss"
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
     Run-Installer (Join-Path $Output "Paperclip-Wallet-$version-windows-x64.exe")

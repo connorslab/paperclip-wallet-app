@@ -38,14 +38,14 @@ def package(platform, image, destination, app='paperclip-wallet', jam_image=None
         (out / 'hooks/umbrel-jars-start.py').chmod(0o644)
         write(out / 'umbrel-app.yml', {
             'manifestVersion': 1, 'id': app, 'name': 'Paperclip Wallet Beta', 'tagline': 'On-chain, Ark, and Lightning for XBT',
-            'category': 'bitcoin', 'version': '0.10.5', 'port': 38180,
+            'category': 'bitcoin', 'version': '0.10.6', 'port': 38180,
             'description': 'Manage on-chain XBT, Lightning and experimental Ark payments. Connect a compatible XBT node and choose an optional Electrum or Fulcrum indexer. Use small amounts during the beta.',
             'developer': 'Paperclip', 'website': 'https://paperclip-xbt.xyz/wallet/',
             'repo': 'https://github.com/connorslab/paperclip-wallet-app',
             'support': 'https://github.com/connorslab/paperclip-wallet-app/issues',
             'icon': 'https://raw.githubusercontent.com/connorslab/paperclip-wallet-app/main/web/icon.svg', 'dependencies': [], 'gallery': [], 'path': '', 'defaultUsername': '',
             'deterministicPassword': True, 'submitter': 'Paperclip',
-            'releaseNotes': 'On-chain starts on native SegWit. Switch to Taproot on the balance card to see your existing addresses and coins. Switching accounts never moves funds. Immature mining rewards show the remaining block wait and flag extended coinbase maturity (CBM). Includes the first-run Tor folder fix. Wait for payments and CoinJoins to finish and back up the entire app before updating.'
+            'releaseNotes': 'Choose which confirmed coins to spend and review the change before sending. The new Send screen keeps your balance and coin selection beside the payment details on desktop. Jars has clearer setup steps, order book comparisons and Enter-to-unlock. Lightning setup separates node details from access settings. Wait for payments and CoinJoins to finish and back up the entire app before updating.'
         })
         write(out / 'docker-compose.yml', {'services': {
             'app_proxy': {'environment': {'APP_HOST': app + '_wallet_1', 'APP_PORT': '3000'}},

@@ -149,7 +149,7 @@ class PackageTest(unittest.TestCase):
             self.assertNotIn('PROXY_AUTH_ADD', services['app_proxy']['environment'])
             manifest = json.loads((out / 'umbrel-app.yml').read_text())
             self.assertEqual(manifest['dependencies'], ['kilombino-bitcoin-knots'])
-            self.assertEqual(manifest['version'], '0.10.5')
+            self.assertEqual(manifest['version'], '0.10.6')
             for volume in ('data', 'jam', 'jam-rpc', 'jam-public'):
                 self.assertTrue((out / volume).is_dir())
 

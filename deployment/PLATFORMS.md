@@ -224,7 +224,7 @@ New Umbrel candidates require both `--image` and `--jam-image`, each pinned to a
 verified multi-architecture digest. The image workflow tests the Jars companion
 on each architecture and retains its pin as `jam-image.txt`. Omitting the
 companion is an error; it must not produce a wallet with a dead Jars setup page.
-The Umbrel package version is 0.10.5 and the wallet daemon version is 0.10.0.
+The Umbrel package version is 0.10.6 and the wallet daemon version is 0.10.0.
 If a fresh install reported `Datadir has unexpected contents: /data/wallet/tor`,
 update in place. When the app starts, it moves the existing Tor directory to
 `/data/wallet-tor` within the same persistent volume. If setup is still pending,
