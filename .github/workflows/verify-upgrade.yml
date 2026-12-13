@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
@@ -26,7 +26,7 @@ jobs:
           else
             ext=linux-amd64.deb
             old=7cd209832975f7f17607d061d7ad96dd699980c3ab8f7a84fb41588aeea5f9bb
-            new=LINUX_DIGEST
+            new=ad1e030adabe39deb5b62181b61a1d9cb0e708fcbf6967cbe29d369fb2239918
           fi
           gh release download v0.10.0-beta.2 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.0-$ext"
           gh release download v0.10.0-beta.6 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.1-$ext"
