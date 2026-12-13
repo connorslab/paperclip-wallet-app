@@ -50,7 +50,14 @@ async function check(browser,width,network,outcome) {
   }
   await page.locator('#chain-amount').blur();
   await capture('send-entry');
-  await page.getByRole('button',{name:'Review on-chain payment'}).click();
+  const review=page.getByRole('button',{name:'Review on-chain payment'});
+  if(width===390){
+    assert(await review.evaluate(button=>{
+      const r=button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(r.left+r.width/2,r.bottom-2));
+    }),'The bottom navigation must not cover Review');
+  }
+  await review.click();
   await page.getByRole('button',{name:'Confirm',exact:true}).waitFor();
   await capture('send-review');
   await page.getByRole('button',{name:'Confirm',exact:true}).click();
@@ -76,14 +83,34 @@ async function check(browser,width,network,outcome) {
     }
   }
   assert(await page.locator('#transaction-result').evaluate(d=>d.scrollWidth<=d.clientWidth));
+  await page.mouse.move(1,1);
   if(process.env.SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,'receipt-'+outcome+'-'+width+'.png'),animations:'disabled'});
   if(sent){
+    if(network==='bitcoin'){
+      // Intercept the new tab at context level. No test txid leaves the browser.
+      let requested,referrer;
+      await page.context().route('**/*',route=>{
+        requested=route.request().url();
+        referrer=route.request().headers().referer;
+        return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Local explorer</title>'});
+      });
+      const popup=page.waitForEvent('popup');
+      await link.click();
+      const explorer=await popup;
+      await explorer.waitForLoadState();
+      assert.equal(requested,'https://mempool.guide/tx/'+txid);
+      assert.equal(referrer,undefined);
+      assert(await explorer.evaluate(()=>window.opener===null));
+      await explorer.close();
+      await page.context().unroute('**/*');
+    }
     await page.getByRole('button',{name:'Copy transaction ID'}).click();
     assert.match(await page.locator('#receipt-links button').textContent(),/Copied/);
     if(width===1280){
       await page.locator('#transaction-result-activity').click();
       await page.locator('.activity-row details summary').first().click();
       assert.equal(await page.locator('.activity-row a').getAttribute('href'),'https://mempool.guide/tx/'+txid);
+      await capture('activity-detail');
     }else{
       await page.locator('#transaction-result-done').click();
       await page.locator('.home').waitFor();
