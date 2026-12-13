@@ -18,7 +18,7 @@ function fixture(network, lightningEnabled = true, empty = false) {
   const context = vm.createContext({crypto:webcrypto, window: {addEventListener() {}}, PaperclipReview: {ask: async () => true, cancel() {},
     payment({route, amount, costs, references = [], notice}) {
       return this.ask([route,amount,...costs.map(parts=>parts.join(': ')),...references.flat(),notice].join('\n'));
-    }}, PaperclipReceive: {show() {}, clear() {}}, document: {addEventListener() {}, getElementById: element, createElement: () => ({textContent:'',append() {}})}, confirm: () => true, URL, btoa, AbortController, setTimeout, clearTimeout, setInterval: () => {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    }}, PaperclipReceive: {show() {}, clear() {}}, document: {addEventListener() {}, querySelectorAll() { return []; }, getElementById: element, createElement: () => ({textContent:'',append() {}})}, confirm: () => true, URL, btoa, AbortController, setTimeout, clearTimeout, setInterval: () => {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     fetch: async (path, options) => {
       if(path.endsWith('/submissions/ack'))return {ok:true,status:200,json:async()=>({id:JSON.parse(options.body).id,acknowledged:true})};
       if(path.endsWith('/submissions')&&options.method==='GET')return {ok:true,status:200,json:async()=>({version:1,pending:[],recent:[]})};

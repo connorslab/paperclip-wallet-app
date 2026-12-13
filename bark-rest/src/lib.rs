@@ -189,6 +189,17 @@ impl std::ops::Deref for ServerWallet {
 /// The handlers share the state as an [Arc], so the fields themselves don't
 /// need to be individually shareable.
 pub struct ServerState {
+	shared: Arc<SharedState>,
+	segwit: bool,
+}
+
+impl std::ops::Deref for ServerState {
+	type Target = SharedState;
+	fn deref(&self) -> &Self::Target { &self.shared }
+}
+
+/// Both account routes share lifecycle locks, authentication, review and journal state.
+pub struct SharedState {
 	#[cfg(feature = "web-ui")]
 	pub profiles: Option<Arc<profiles::Profiles>>,
 	#[cfg(feature = "web-ui")]
@@ -315,7 +326,7 @@ impl ServerStateBuilder {
 			Some(wallet) => Some(ServerWallet::new(wallet.clone(), shutdown.clone())),
 			None => None,
 		};
-		ServerState {
+		ServerState { segwit: false, shared: Arc::new(SharedState {
 			#[cfg(feature = "web-ui")]
 			profiles: self.profiles,
 			#[cfg(feature = "web-ui")]
@@ -342,7 +353,7 @@ impl ServerStateBuilder {
 			websocket_tickets: tokio::sync::RwLock::new(HashMap::new()),
 			#[cfg(feature = "web-ui")]
 			web: self.web,
-		}
+		}) }
 	}
 }
 
@@ -376,7 +387,8 @@ impl ServerState {
 	}
 
 	pub fn require_onchain(&self) -> Result<Arc<tokio::sync::RwLock<dyn OnchainWalletTrait>>, ErrorResponse> {
-		let onchain_opt = self.require_wallet()?.onchain();
+		let wallet = self.require_wallet()?;
+		let onchain_opt = if self.segwit { wallet.segwit() } else { wallet.onchain() };
 		let Some(onchain) = onchain_opt.as_ref() else {
 			unprocessable!("No onchain wallet configured");
 		};

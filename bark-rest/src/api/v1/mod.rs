@@ -67,5 +67,20 @@ pub fn router(state: &Arc<ServerState>) -> Router<Arc<ServerState>> {
 	let router = router.nest("/submissions", authed_router(state, submissions::router()));
 	#[cfg(feature = "web-ui")]
 	let router = router.nest("/bridge", authed_router(state, bridge::router()));
+	// Account selection is part of the request path, never mutable global
+	// state. A stale review cannot be committed against another account.
+	#[cfg(feature = "web-ui")]
+	let router = if state.web.is_some() {
+		let focus = Arc::new(ServerState { shared: state.shared.clone(), segwit: true });
+		let scoped = Router::new()
+			.nest("/onchain", authed_router(&focus, onchain::router()))
+			.nest("/boards", authed_router(&focus, boards::router()))
+			.nest("/withdrawals", authed_router(&focus, withdrawals::router()))
+			.nest("/hardware", authed_router(&focus, hardware::router()))
+			.nest("/submissions", authed_router(&focus, submissions::router()))
+			.nest("/wallet", authed_router(&focus, wallet::router()))
+			.with_state(focus);
+		router.nest("/segwit", scoped)
+	} else { router };
 	router
 }

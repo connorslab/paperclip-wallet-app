@@ -199,7 +199,7 @@ async fn rename(State(state): State<Arc<ServerState>>, RoutePath(id): RoutePath<
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReceiveRequest { network: bitcoin::Network }
+struct ReceiveRequest { network: bitcoin::Network, #[serde(default)] segwit: bool }
 
 /// Generate a receiving address without changing the sending wallet's state.
 async fn receive(State(state): State<Arc<ServerState>>, RoutePath(id): RoutePath<String>, Json(request): Json<ReceiveRequest>) -> HandlerResult<Json<serde_json::Value>> {
@@ -215,7 +215,8 @@ async fn receive(State(state): State<Arc<ServerState>>, RoutePath(id): RoutePath
 	let _lifecycle = target.wallet_lifecycle.lock().await;
 	let wallet = target.require_wallet()?;
 	if wallet.properties().await?.network != request.network { badarg!("The receiving wallet uses a different network"); }
-	let address = target.require_onchain()?.write().await.address().await?;
+	let account = ServerState { shared: target.shared.clone(), segwit: request.segwit };
+	let address = account.require_onchain()?.write().await.address().await?;
 	Ok(Json(serde_json::json!({"account": format!("hot:{id}"), "label":label,
 		"address":address.to_string(), "network":request.network})))
 }

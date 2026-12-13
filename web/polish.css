@@ -1067,3 +1067,17 @@ dialog::backdrop {background:#060c16b8;backdrop-filter:blur(5px)}
 #chain-feedback:empty{display:none}
 #chain-feedback{margin-bottom:0}
 #chain-form .actions{margin-top:16px}
+
+/* The account control belongs to the on-chain card, separate from Ark and QR wallets. */
+.chain-focus-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#chain-focus {display:inline-flex;gap:2px;padding:3px;border:1px solid #a2b9df38;border-radius:99px;background:#091527a8}
+#chain-focus[hidden] {display:none}
+#chain-focus button {min-width:0;min-height:34px;padding:0 15px;border:1px solid transparent;border-radius:99px;color:#c2cfe3;background:transparent;box-shadow:none;font-size:14px;font-weight:600;transition:background .16s,color .16s}
+#chain-focus button[aria-pressed=true] {color:#ffae85;background:#ff865623;border-color:#ff97604d}
+#chain-focus button:hover {color:white}
+#other-chain-balance {margin-top:6px;color:#aabbd3;font-size:13px;font-variant-numeric:tabular-nums}
+@media(max-width:520px) {
+  #chain-focus button {min-height:38px;padding-inline:10px;font-size:13px}
+  .home .chain-focus-heading h3 {font-size:14px}
+}
+@media(prefers-reduced-motion:reduce) {#chain-focus button {transition:none}}

@@ -523,6 +523,12 @@ async fn try_create_wallet(
 		opts.birthday_height
 	};
 	onchain.initial_wallet_scan(&chain, birthday_height).await?;
+	#[cfg(feature = "barkd-web-ui")]
+	if !opts.use_filestore {
+		let db = SqliteClient::open(datadir.join(DB_FILE))?.with_bdk_namespace("main-bip84");
+		let mut account = OnchainWallet::load_segwit_account(net.as_bitcoin(), seed, Arc::new(db), 0).await?;
+		account.initial_wallet_scan(&chain, birthday_height).await?;
+	}
 
 	// Create the wallet by opening with `create_if_not_exists` rather than
 	// calling `Wallet::create` directly: opening is what runs seed recovery, so
@@ -605,6 +611,8 @@ pub async fn open_wallet_with_config(datadir: &Path, user_agent: &str, config_pa
 	}
 
 	let bdk_wallet = OnchainWallet::load_or_create(properties.network, seed, db.clone()).await?;
+	#[cfg(feature = "barkd-web-ui")]
+	let tip = bdk_wallet.latest_checkpoint();
 	let onchain = Arc::new(tokio::sync::RwLock::new(bdk_wallet));
 	let lock_manager = open_lock_manager(datadir)?;
 	let bark_wallet = BarkWallet::open(
@@ -620,6 +628,23 @@ pub async fn open_wallet_with_config(datadir: &Path, user_agent: &str, config_pa
 		},
 	).await?;
 
+	#[cfg(feature = "barkd-web-ui")]
+	if !use_filestore {
+		use bitcoin_ext::bdk::WalletExt;
+		let store = SqliteClient::open(datadir.join(DB_FILE))?;
+		if store.main_segwit_available()? {
+			let db = Arc::new(store.with_bdk_namespace("main-bip84"));
+			let fresh = db.initialize_bdk_wallet().await?.descriptor.is_none();
+			let mut account = OnchainWallet::load_segwit_account(properties.network, seed, db, 0).await?;
+			// A pre-upgrade wallet never issued BIP84 addresses. Start this
+			// new branch at its last known block, including on pruned nodes.
+			if fresh {
+				if tip.height() > 0 { account.inner.set_checkpoint(tip.height(), tip.hash()); }
+				account.persist().await?;
+			}
+			bark_wallet.attach_segwit(Arc::new(tokio::sync::RwLock::new(account)))?;
+		}
+	}
 	Ok(Some(bark_wallet))
 }
 

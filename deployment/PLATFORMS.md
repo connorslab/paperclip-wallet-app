@@ -3,6 +3,10 @@
 Paperclip Wallet supports Linux x86-64 and ARM64. Install the published package
 for your platform and back up your complete wallet before updating.
 
+## On-chain accounts
+
+The balance card opens on native SegWit (BIP84). Select Taproot (BIP86) to use your existing Taproot balance, addresses and payment history. Switching changes the account you view, send from and receive into. It never moves funds. Each tab remembers the selection per wallet. Back up the whole app to retain both accounts. QR and watch-only wallets keep the address type you paired.
+
 ## Sign in
 
 - **Umbrel:** use the app password displayed for Paperclip Wallet in Umbrel.
@@ -220,7 +224,7 @@ New Umbrel candidates require both `--image` and `--jam-image`, each pinned to a
 verified multi-architecture digest. The image workflow tests the Jars companion
 on each architecture and retains its pin as `jam-image.txt`. Omitting the
 companion is an error; it must not produce a wallet with a dead Jars setup page.
-The Umbrel package version is 0.10.4 and the wallet daemon version is 0.10.0.
+The Umbrel package version is 0.10.5 and the wallet daemon version is 0.10.0.
 If a fresh install reported `Datadir has unexpected contents: /data/wallet/tor`,
 update in place. When the app starts, it moves the existing Tor directory to
 `/data/wallet-tor` within the same persistent volume. If setup is still pending,

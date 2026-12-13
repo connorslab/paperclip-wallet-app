@@ -8,9 +8,14 @@ const PaperclipTransport = (() => {
     return method === 'GET' && (reads.has(path) || /^lightning\/(sends|receives)\/[^/]+$/.test(path));
   }
   function failure(kind, message) { return Object.assign(new Error(message), {kind}); }
-  async function request(path, {body, method = body === undefined ? 'GET' : 'POST', token, profile = '', signal, timeoutMs = body === undefined ? 10000 : 60000}) {
+  async function request(path, {body, method = body === undefined ? 'GET' : 'POST', token, profile = '', segwit = false, signal, timeoutMs = body === undefined ? 10000 : 60000}) {
     if (profile && !/^[0-9a-f]{64}$/.test(profile)) throw failure('wallet', 'Invalid wallet selection.');
-    const target = path.startsWith('/') ? path : profile ? '/api/profiles/' + profile + '/v1/' + path : '/api/v1/' + path;
+    // Retain the original Taproot API for older clients and Taproot proofs.
+    // Bind the selected account at dispatch, including retries and journal commits.
+    const scoped = segwit && /^(onchain|boards|withdrawals|hardware|submissions|wallet)(\/|$)/.test(path)
+      && !path.startsWith('onchain/message/');
+    const relative = scoped ? 'segwit/' + path : path;
+    const target = path.startsWith('/') ? path : profile ? '/api/profiles/' + profile + '/v1/' + relative : '/api/v1/' + relative;
     const controller = new AbortController();
     let timedOut = false;
     const abort = () => controller.abort();

@@ -87,17 +87,17 @@ The existing iOS distribution certificate does not replace Developer ID.
 See [Apple Developer ID](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/).
 
 The owner approved a self-signed Authenticode publisher for the Windows
-0.2.0 and 0.2.1 GitHub beta installers. Its public certificate has SHA-256 fingerprint
+0.2.0, 0.2.1 and 0.2.2 GitHub beta installers. Its public certificate has SHA-256 fingerprint
 `50584a1e0f5445accb33b3742a7764475cff461daf65d33ad7635d397c866ca8`.
 The beta release must include the public certificate, a verified RFC 3161
 timestamp, the signed release checksum manifest, and a clear notice that
 Windows does not trust this publisher by default and may display a SmartScreen
 warning. Verify the downloaded EXE with the pinned leaf and verify the timestamp
-chain independently. The current exception ends with 0.2.1.
+chain independently. The current exception ends with 0.2.2.
 
 For the approved beta, run `sign_windows_beta.py` on the signing Mac with the
 verified unsigned EXE, its SHA-256 from the build artifact and a new output
-path. Keep the filename `Paperclip-Wallet-0.2.1-windows-x64.exe` in separate
+path. Keep the filename `Paperclip-Wallet-0.2.2-windows-x64.exe` in separate
 input and output directories. The helper retrieves the encrypted PKCS#12
 password from the owner's existing Keychain helper, obtains a SHA-256 RFC 3161
 timestamp from DigiCert, then verifies the publisher fingerprint and timestamp

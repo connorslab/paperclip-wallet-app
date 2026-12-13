@@ -69,6 +69,14 @@ impl SqliteClient {
 		Ok( Self { connection_string: path, bdk_namespace: None })
 	}
 
+	/// Older mobile Kilojoin accounts already use BIP84 account zero.
+	/// Never expose the same keys under two independent spending journals.
+	pub fn main_segwit_available(&self) -> anyhow::Result<bool> {
+		let conn = self.connect()?;
+		let named: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='named_bdk_account')", [], |row| row.get(0))?;
+		Ok(!named || !conn.query_row("SELECT EXISTS(SELECT 1 FROM named_bdk_account WHERE name='kilojoin-bip84')", [], |row| row.get::<_, bool>(0))?)
+	}
+
 	/// Separate on-chain account, included in the same SQLite backup.
 	pub fn with_bdk_namespace(mut self, name: &str) -> Self {
 		self.bdk_namespace = Some(name.to_owned());

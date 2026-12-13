@@ -850,6 +850,9 @@ struct WalletInner {
 	/// When present, the wallet can perform onchain operations without the
 	/// caller having to supply a wallet on every call.
 	onchain: Option<Arc<tokio::sync::RwLock<dyn OnchainWalletTrait>>>,
+	// Optional second account for hosts. Never replace the original Taproot
+	// object: pending reviews and recovery tasks retain their exact owner.
+	segwit: std::sync::OnceLock<Arc<tokio::sync::RwLock<dyn OnchainWalletTrait>>>,
 
 	/// A handle to the currently running daemon, if any.
 	daemon: parking_lot::Mutex<Option<DaemonHandle>>,
@@ -1363,6 +1366,7 @@ impl Wallet {
 		let ret = Wallet { inner: Arc::new(WalletInner {
 			config, db, lock_manager, seed, exit, movements, notifications, server, chain,
 			onchain,
+			segwit: Default::default(),
 			daemon: parking_lot::Mutex::new(None),
 			last_force_exit_scan_tip: tokio::sync::Mutex::new(None),
 			round_secret_nonces: RoundSecretNonces::new(),
@@ -1434,6 +1438,7 @@ impl Wallet {
 			lock_manager: Box::new(crate::lock_manager::memory::MemoryLockManager::new()),
 			server: tokio::sync::OnceCell::new(),
 			onchain: None,
+			segwit: Default::default(),
 			daemon: parking_lot::Mutex::new(None),
 			last_force_exit_scan_tip: tokio::sync::Mutex::new(None),
 			round_secret_nonces: RoundSecretNonces::new(),
@@ -1543,12 +1548,25 @@ impl Wallet {
 		self.inner.onchain.clone()
 	}
 
+	/// Attach the host's separately persisted native SegWit account before daemon startup.
+	pub fn attach_segwit(&self, account: Arc<tokio::sync::RwLock<dyn OnchainWalletTrait>>) -> anyhow::Result<()> {
+		ensure!(self.inner.segwit.set(account).is_ok(), "SegWit account already attached");
+		Ok(())
+	}
+
+	pub fn segwit(&self) -> Option<Arc<tokio::sync::RwLock<dyn OnchainWalletTrait>>> {
+		self.inner.segwit.get().cloned()
+	}
+
 	/// Sync the internal onchain wallet against the chain source, if one is configured.
 	pub async fn sync_onchain(&self) -> anyhow::Result<()> {
-		if let Some(onchain) = self.inner.onchain.as_ref() {
-			onchain.write().await.sync(self.chain()).await?;
+		let mut result = Ok(());
+		for account in self.inner.onchain.iter().chain(self.inner.segwit.get()) {
+			if let Err(e) = account.write().await.sync(self.chain()).await {
+				result = Err(e);
+			}
 		}
-		Ok(())
+		result
 	}
 
 	/// Validate that the server's public keys match what we have stored,

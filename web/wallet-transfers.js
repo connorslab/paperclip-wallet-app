@@ -33,7 +33,7 @@
       const context = walletContext(), ticket = ++revision, source = globalThis.PaperclipAccounts?.selectedId || '';
       select.disabled = true; load.disabled = true; input.value = ''; output.textContent = 'Getting the receiving address…';
       try {
-        const data = target.startsWith('hot:') ? await api('/api/profiles/'+target.slice(4)+'/receive',{network}) : await api('hardware/request', {operation:'destination', account:source, target_account:target});
+        const data = target.startsWith('hot:') ? await api('/api/profiles/'+target.slice(4)+'/receive',{network,...(chainFocus==='segwit'?{segwit:true}:{})}) : await api('hardware/request', {operation:'destination', account:source, target_account:target});
         if (!currentWallet(context) || ticket !== revision) return;
         if (data.account !== target || typeof data.address !== 'string' || !data.address || typeof data.label !== 'string' || data.network !== network) throw new Error('Destination wallet changed. Choose it again.');
         destination = data.address; input.value = destination; input.dispatchEvent(new Event('input', {bubbles:true}));

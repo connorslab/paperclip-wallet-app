@@ -1,6 +1,19 @@
 'use strict';
 let token = '';
 let network = null;
+let chainFocus = null;
+function focusKey() { return 'paperclip.onchain.' + (globalThis.PaperclipAccounts?.hotProfileId || 'main'); }
+function showChainFocus(focus) {
+  chainFocus = focus;
+  $('chain-focus').hidden = !focus;
+  for (const button of $('chain-focus').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.focus === focus));
+  }
+  $('other-chain-balance').hidden = true;
+  for (const label of document.querySelectorAll('[data-chain-account]')) {
+    label.textContent = !focus ? 'ON-CHAIN' : focus === 'segwit' ? 'ON-CHAIN \u00b7 NATIVE SEGWIT' : 'ON-CHAIN \u00b7 TAPROOT';
+  }
+}
 let uncertainMutation = sessionRead('paperclip.uncertain') === '1';
 let submissionJournal = false;
 let lightningEnabled = false;
@@ -19,7 +32,7 @@ function resetWalletControls() {
   runningControls.clear();
   showReferenceRecovery(null);
 }
-async function api(path, body, method, signal) {
+async function api(path, body, method, signal, focus = chainFocus) {
   const account = globalThis.PaperclipAccounts?.selectedId || '', generation = globalThis.PaperclipAccounts?.generation ?? 0;
   // Jam has its own wallet authorization. Selecting a public account must not
   // hide that independent wallet or grant access to any hot-wallet operation.
@@ -29,7 +42,7 @@ async function api(path, body, method, signal) {
   const mutation = (body !== undefined || (method && method !== 'GET')) && !(path === 'hardware/request' && ['refresh','inventory'].includes(body?.operation));
   if (mutation) { walletMutations++; globalThis.PaperclipAccounts?.busyChanged(); }
   try {
-    const result = await PaperclipTransport.request(path, {body, method, token, profile: separateWallet ? '' : globalThis.PaperclipAccounts?.hotProfileId || '', signal, ...(path === 'joinblaket/request' && body?.operation === 'prepare_payment' && body.send?.coinjoin === true ? {timeoutMs:190000} : path === 'submissions' && body !== undefined ? {timeoutMs:190000} : path === 'hardware/request' ? {timeoutMs:150000} : (path.startsWith('remote-node/') || ['bridge/quotes','bridge/prepare-funding','bridge/fund','bridge/prepare-ark-funding','bridge/fund-ark'].includes(path)) ? {timeoutMs:190000} : path === 'bridge/check' ? {timeoutMs:60000} : {})});
+    const result = await PaperclipTransport.request(path, {body, method, token, segwit: focus === 'segwit', profile: separateWallet ? '' : globalThis.PaperclipAccounts?.hotProfileId || '', signal, ...(path === 'joinblaket/request' && body?.operation === 'prepare_payment' && body.send?.coinjoin === true ? {timeoutMs:190000} : path === 'submissions' && body !== undefined ? {timeoutMs:190000} : path === 'hardware/request' ? {timeoutMs:150000} : (path.startsWith('remote-node/') || ['bridge/quotes','bridge/prepare-funding','bridge/fund','bridge/prepare-ark-funding','bridge/fund-ark'].includes(path)) ? {timeoutMs:190000} : path === 'bridge/check' ? {timeoutMs:60000} : {})});
     if (generation !== (globalThis.PaperclipAccounts?.generation ?? 0)) throw new Error('Wallet changed. Refresh the selected wallet.');
     return result;
   }
@@ -56,7 +69,9 @@ async function update() {
 }
 async function updateBalances(sessionToken) {
   const accountGeneration = globalThis.PaperclipAccounts?.generation ?? 0;
-  const results = await Promise.allSettled(['wallet/balance', 'onchain/balance', 'wallet/vtxos', 'exits/status/all', 'bitcoin/tip', 'boards/pending'].map(path => api(path)));
+  const other = chainFocus === 'segwit' ? 'taproot' : 'segwit';
+  const results = await Promise.allSettled(['wallet/balance', 'onchain/balance', 'wallet/vtxos', 'exits/status/all', 'bitcoin/tip', 'boards/pending'].map(path => api(path))
+    .concat(chainFocus ? [api('onchain/balance', undefined, undefined, undefined, other)] : []));
   if (!token || token !== sessionToken || accountGeneration !== (globalThis.PaperclipAccounts?.generation ?? 0)) return;
   const [balance, chain, vtxos, exits, tip, boards] = results.map(result => result.status === 'fulfilled' ? result.value : null);
   $('exits').textContent = JSON.stringify(exits, null, 2);
@@ -70,6 +85,12 @@ async function updateBalances(sessionToken) {
   globalThis.PaperclipUSD?.set($('chain-balance').parentElement,hasChainBalance ? chain.confirmed_sat : null);
   globalThis.PaperclipUSD?.set($('ark-balance').parentElement,hasArkBalance ? balance.spendable_sat : null);
   globalThis.PaperclipUSD?.set($('payment-balance').parentElement,hasChainBalance ? chain.confirmed_sat : null);
+  if (chainFocus) {
+    const inactive = results[6]?.value?.confirmed_sat;
+    $('other-chain-balance').textContent = (other === 'segwit' ? 'SegWit' : 'Taproot') + ' \u00b7 ' +
+      (Number.isSafeInteger(inactive) && inactive >= 0 ? inactive.toLocaleString() + ' sats confirmed' : 'Balance unavailable');
+    $('other-chain-balance').hidden = false;
+  }
   $('chain-unit').hidden = !hasChainBalance;
   $('ark-unit').hidden = !hasArkBalance;
   $('chain-immature').textContent = hasChainBalance ? rewardBalance(chain.immature_sat) : '';
@@ -114,6 +135,7 @@ async function connectWallet() {
     if (!session || token !== session) return;
     if (!['bitcoin', 'regtest'].includes(info.network) || info.exit_profile !== 2) throw new Error('Unsupported network or ASP recovery profile.');
     network = info.network;
+    showChainFocus(info.segwit_account === true ? (sessionRead(focusKey()) === 'taproot' ? 'taproot' : 'segwit') : null);
     submissionJournal = info.submission_journal === 1;
     lightningEnabled = info.lightning_enabled === true;
     lightningDebitLimit = info.lightning_debit_limit === true;
@@ -134,6 +156,7 @@ async function connectWallet() {
 }
 async function unlockWallet(value) {
   token = accessToken(value);
+  showChainFocus(null);
   try {
     await globalThis.PaperclipAccounts?.restoreHot();
     uncertainMutation = sessionRead(uncertainKey()) === '1';

@@ -42,6 +42,7 @@ jobs:
           node scripts/test-send-max-browser.cjs
           node scripts/test-receipt-browser.cjs
           node scripts/test-desktop-node-browser.cjs
+          node scripts/test-chain-focus-browser.cjs
           node scripts/test-ark-max-browser.cjs
           node scripts/test-fee-replacement-browser.cjs
           node scripts/test-wallet-transfers-browser.cjs

@@ -32,9 +32,16 @@
       <defs><linearGradient id="copper"><stop stop-color="#fa8254" stop-opacity="0"/><stop offset=".6" stop-color="#ff8955"/><stop offset="1" stop-color="#ffb48d"/></linearGradient></defs>
       <g fill="none" stroke="url(#copper)" stroke-width=".86"></g>
     </svg>
-    <h3>On-chain balance</h3>
+    <div class="chain-focus-heading">
+      <h3>On-chain balance</h3>
+      <div id="chain-focus" role="group" aria-label="On-chain account" hidden>
+        <button type="button" data-focus="segwit" aria-pressed="true">SegWit</button>
+        <button type="button" data-focus="taproot" aria-pressed="false">Taproot</button>
+      </div>
+    </div>
     <div class="balance-value"><strong id="chain-balance">—</strong> <span id="chain-unit" hidden>sats</span></div>
     <div class="balance-meta" id="chain-meta" hidden>Confirmed<span id="pending-balance"></span><span id="chain-immature" class="locked-rewards"></span></div>
+    <div id="other-chain-balance" hidden></div>
     <div class="actions">
       <button data-view="onchain-send" aria-label="Send on-chain"><svg aria-hidden="true" class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M5 5h14v14"/></svg>Send</button>
       <button data-view="onchain-receive" class="secondary" aria-label="Receive on-chain"><svg aria-hidden="true" class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5 5 19M5 5v14h14"/></svg>Receive</button>
@@ -149,7 +156,7 @@
     <button class="secondary menu-row" data-view="onchain-message"><span><strong>Sign or verify a message</strong><small>Prove ownership of a Taproot address</small></span><span aria-hidden="true">›</span></button>
   </div>
 </section>
-<section data-screen="onchain-send" class="chain-payment" data-wallet="hot" hidden><div class="send-heading"><button data-view="overview" data-back class="secondary">Back to wallet</button><div class="payment-banner"><div><span class="eyebrow">ON-CHAIN</span><h2>Send XBT</h2></div><div class="payment-source"><small>Confirmed balance</small><strong id="payment-balance">Checking balance</strong></div></div></div><form id="chain-send" class="send-compose">
+<section data-screen="onchain-send" class="chain-payment" data-wallet="hot" hidden><div class="send-heading"><button data-view="overview" data-back class="secondary">Back to wallet</button><div class="payment-banner"><div><span class="eyebrow" data-chain-account>ON-CHAIN</span><h2>Send XBT</h2></div><div class="payment-source"><small>Confirmed balance</small><strong id="payment-balance">Checking balance</strong></div></div></div><form id="chain-send" class="send-compose">
   <div class="compose-amount">
     <label>Amount in sats<input id="chain-amount" placeholder="0" type="number" inputmode="numeric" min="1" step="1" required></label>
     <label class="compact-check"><input id="chain-max" type="checkbox"> Send Max <span>after network fees</span></label>
@@ -166,7 +173,7 @@
 <div id="activity-summary" class="activity-summary" role="status" aria-live="polite"></div><div id="activity-list" class="activity-list"><p>Refresh activity to see your wallet records.</p></div>
 <details class="activity-technical"><summary>Technical records</summary><pre id="history"></pre></details></section>
 
-<section data-screen="onchain-receive" class="chain-payment" data-wallet="hot" hidden><button data-view="overview" data-back class="secondary">Back to wallet</button><div class="payment-banner"><div><span class="eyebrow">ON-CHAIN</span><h2>Receive XBT</h2></div></div><p>Create a fresh address for each payment to protect your privacy.</p><button id="deposit">Get deposit address</button><output id="deposit-address"></output></section>
+<section data-screen="onchain-receive" class="chain-payment" data-wallet="hot" hidden><button data-view="overview" data-back class="secondary">Back to wallet</button><div class="payment-banner"><div><span class="eyebrow" data-chain-account>ON-CHAIN</span><h2>Receive XBT</h2></div></div><p>Create a fresh address for each payment to protect your privacy.</p><button id="deposit">Get deposit address</button><output id="deposit-address"></output></section>
 <section data-screen="onchain" data-wallet="hot" hidden><h2>Move to Ark <span class="experimental">Experimental</span></h2><form id="board"><label>Amount to board in sats<input id="board-amount" type="number" min="20000" step="1" required></label><button>Review boarding</button></form><p>Boarding deducts recovery reserves and transaction fees. Paperclip requires 3 confirmations before boarded funds become spendable.</p></section>
 
 <section data-screen="onchain" data-wallet="hot" hidden><h2>Withdraw from Ark <span class="experimental">Experimental</span></h2><p>Cooperatively return all Ark funds to your own on-chain wallet. ASP availability is required.</p><button id="withdraw">Review withdrawal</button></section>

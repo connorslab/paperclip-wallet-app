@@ -55,7 +55,7 @@ def daemon(binary, wallet, environment):
             def call(path, body=None):
                 req = Request(base + path, headers={'Authorization': 'Bearer ' + auth,
                               'Content-Type': 'application/json'},
-                              data=json.dumps(body).encode() if body else None)
+                              data=json.dumps(body).encode() if body is not None else None)
                 with HTTP.open(req, timeout=15) as response:
                     return json.load(response)
             yield call
@@ -97,12 +97,25 @@ def exercise(binary, platform, layout, body):
             assert unknown.read_bytes() == b'keep' and not (wallet / 'mnemonic').exists()
             unknown.unlink()
             api('v1/wallet/create-with-entropy', body)
+            assert api('v1/wallet/identity')['segwit_account']
+            prefixes = {'v1/segwit/onchain/': 'bcrt1q', 'v1/onchain/': 'bcrt1p'}
+            addresses = {}
+            for route, prefix in prefixes.items():
+                address = api(route + 'addresses/next', {})['address']
+                assert address.startswith(prefix)
+                addresses[route] = address
+                assert api(route + 'balance')['confirmed_sat'] == 0
             identity = api('v1/wallet')['fingerprint']
             assert identity and len((wallet / 'mnemonic').read_text().split()) == 24
             secret = hashlib.sha256((wallet / 'mnemonic').read_bytes()).digest()
         arguments(tor_env)
         with daemon(binary, wallet, env) as api:
             assert api('v1/wallet')['fingerprint'] == identity
+            for route, prefix in prefixes.items():
+                rows = api(route + 'inventory')['addresses']
+                assert {row['address'] for row in rows} == {addresses[route]}
+                next_address = api(route + 'addresses/next', {})['address']
+                assert next_address.startswith(prefix) and next_address != addresses[route]
             assert (wallet / 'auth_token').read_bytes() == token
             assert hashlib.sha256((wallet / 'mnemonic').read_bytes()).digest() == secret
             assert state.read_bytes() == b'guards' and not (wallet / 'tor').exists()

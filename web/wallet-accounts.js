@@ -7,6 +7,7 @@
   const sats=value=>Number.isSafeInteger(value)?value.toLocaleString()+' sats':'Unavailable';
   function controls() {
     $('wallet-select').disabled=busy||walletMutations>0;
+    for(const button of $('chain-focus').querySelectorAll('button')) button.disabled=busy||walletMutations>0;
     document.querySelectorAll('#paired-wallets button, [data-hot-wallet]').forEach(button=>button.disabled=busy||walletMutations>0);
     for(const id of ['hot-wallet-form','pair-form','cold-send','wallet-rename-form','wallet-remove-form']) $(id).querySelectorAll('button,input,textarea,select').forEach(control=>control.disabled=busy);
     const boarding=$('cold-purpose').value==='ark';
@@ -63,6 +64,26 @@
     $('ark-max').checked=false;$('ark-max').onchange();
     $('cold-immature').textContent='';$('cold-balance').textContent='Loading…';$('cold-pending').textContent='Loading…';history=[];lastRelay=null;
   }
+  $('chain-focus').onclick=async event=>{
+    const next=event.target.closest('[data-focus]')?.dataset.focus;
+    if(!chainFocus||!['segwit','taproot'].includes(next)||next===chainFocus||selected||busy||walletMutations>0)return;
+    busy=true;controls();
+    try {
+      generation++;
+      PaperclipReview.cancel();PaperclipReceive.clear();PaperclipLedger.clear();PaperclipActivity.reset();
+      PaperclipReceipt.clear();$('transaction-result').close();
+      for(const id of ['chain-destination','chain-amount'])$(id).value='';
+      $('chain-max').checked=false;$('chain-max').onchange();
+      $('address').replaceChildren();$('chain-result').replaceChildren();
+      $('chain-meta').hidden=$('chain-unit').hidden=true;
+      $('payment-balance').textContent=$('chain-balance').textContent='Loading…';
+      PaperclipUSD.set($('chain-balance').parentElement,null);
+      sessionWrite(focusKey(),next);
+      showChainFocus(next);
+      await update();
+    } catch(error) {status(error.message);}
+    finally {busy=false;controls();}
+  };
   async function choose(id) {
     if(busy||walletMutations>0)return;
     try { if(id.startsWith('hot:'))await selectHot(id.slice(4));else if(!id&&hotId)await selectHot('');else await selectAccount(id); }
