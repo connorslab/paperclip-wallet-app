@@ -691,6 +691,13 @@ button .glyph {margin-right:8px}
 #setup fieldset {min-width:0;border:1px solid var(--stroke);border-radius:14px;padding:16px}
 #setup legend {padding-inline:6px;font-weight:600}
 #setup-local-help {color:#bbccdf;padding:10px 14px;background:#0c142255;border-radius:10px}
+#setup-node-check:not([hidden]) {
+  display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px 16px;
+  background:#0c142255;border:1px solid var(--stroke);border-radius:14px;
+}
+#setup-node-check [role=status] {flex:1 1 260px}
+#setup-node-detail {display:block;font-size:14px;color:#bbccdf;line-height:1.5;margin-top:4px}
+#setup-node-refresh {margin:0}
 body:has(#setup:not([hidden])) .welcome {display:none}
 #wallet .wallet-content [data-back].secondary {
   display:inline-flex;gap:8px;align-items:center;min-height:40px;border:0;box-shadow:none;

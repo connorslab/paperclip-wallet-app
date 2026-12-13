@@ -182,7 +182,7 @@ async function unlockWallet(value) {
       }
       const installed = await api('wallet/platform-node').catch(() => ({available: false}));
       setupLocalOptions(installed);
-      setupBackend();$('setup').hidden = false;
+      $('setup').hidden = false; setupBackend();
       status('');
       return;
     }
@@ -220,10 +220,59 @@ function setupLocalOptions(installed) {
     select.add(option, select.querySelector('[value=manual]'));
     localSources.set(id, url);
   }
-  $('setup-installed').disabled = installed.available !== true;
-  select.value = localSources.has(installed.preferred) ? installed.preferred : installed.available ? 'installed' : 'manual';
+  const configured = installed.available === true || installed.configured === true;
+  $('setup-installed').disabled = !configured;
+  select.value = localSources.has(installed.preferred) ? installed.preferred : configured ? 'installed' : 'manual';
 }
+let nodeCheckTimer, nodeCheckId = 0, installedReady = false;
+function stopNodeCheck() {
+  clearTimeout(nodeCheckTimer);
+  nodeCheckId++;
+}
+function updateCreateButton() {
+  const button = $('setup-create');
+  button.disabled = runningControls.has(button) || ($('setup-backend').value === 'installed' && !installedReady);
+}
+async function checkInstalledNode() {
+  stopNodeCheck();
+  const id = nodeCheckId, context = walletContext();
+  const active = () => id === nodeCheckId && currentWallet(context) && token &&
+    !$('setup').hidden && $('setup-backend').value === 'installed';
+  if (!active()) return false;
+  $('setup-node-refresh').disabled = true;
+  const result = await api('wallet/platform-node?check=installed').catch(() => null);
+  if (!active()) return false;
+  installedReady = result?.ready === true;
+  let title = 'Waiting for Knots', detail = 'Check that Knots BLAKE2b is running and synced. Paperclip will check again automatically.';
+  if (installedReady) {
+    title = 'Knots is ready';
+    detail = 'Transaction history is up to date. You can create your wallet.';
+  } else if (result?.state === 'indexing' && Number.isSafeInteger(result.remaining) && result.remaining > 0) {
+    title = 'Preparing transaction history';
+    detail = result.remaining.toLocaleString() + (result.remaining === 1 ? ' block left.' : ' blocks left.') +
+      ' Keep Paperclip and Knots running. The first scan can take hours. You can return later.';
+  } else if (result?.state === 'waiting_for_block') {
+    title = 'Waiting for a historical block';
+    detail = 'Knots needs a peer that has the missing block. Check its peer connections. Paperclip will resume indexing automatically.';
+  } else if (result?.state === 'syncing') {
+    title = 'Knots is syncing';
+    detail = 'Wallet setup will be available once Knots and its transaction history are up to date.';
+  } else if (result?.state === 'mismatch') {
+    title = 'Could not verify transaction history';
+    detail = 'Check that the companion node uses XBT mainnet and BLAKE2b. Wallet creation is paused.';
+  }
+  $('setup-node-title').textContent = title;
+  $('setup-node-detail').textContent = detail;
+  $('setup-node-refresh').disabled = false;
+  $('setup-node-refresh').hidden = installedReady;
+  updateCreateButton();
+  if (!installedReady) nodeCheckTimer = setTimeout(checkInstalledNode, 15000);
+  return installedReady;
+}
+$('setup-node-refresh').onclick = checkInstalledNode;
 async function verifyLocalSource(id) {
+  if (id === 'installed' && !await checkInstalledNode())
+    throw new Error('Check the installed node status before continuing. No wallet was created.');
   if (!localSources.has(id)) return;
   status('Checking the selected indexer on XBT mainnet\u2026');
   const result = await api('wallet/platform-node?check=' + encodeURIComponent(id)).catch(() => null);
@@ -253,6 +302,16 @@ function setupChainSource() {
   return {bitcoind: {bitcoind: endpoint('setup-rpc', ['http:', 'https:']), bitcoind_auth: {'user-pass': {user, pass}}}};
 }
 function setupBackend() {
+  stopNodeCheck();
+  installedReady = false;
+  $('setup-node-check').hidden = $('setup-backend').value !== 'installed';
+  updateCreateButton();
+  if (!$('setup-node-check').hidden) {
+    $('setup-node-title').textContent = 'Checking Knots\u2026';
+    $('setup-node-detail').textContent = 'Verifying XBT mainnet and transaction history.';
+    $('setup-node-refresh').hidden = true;
+    void checkInstalledNode();
+  }
   const manual = $('setup-backend').value === 'manual';
   const electrum = $('setup-backend').value === 'electrum';
   $('setup-local-help').hidden = !localSources.has($('setup-backend').value);
@@ -319,7 +378,7 @@ $('create-wallet').onsubmit = event => { event.preventDefault(); run(event.submi
     network: selected, ark_server: endpoint('setup-asp', ['http:', 'https:']),
     chain_source: setupChainSource(), force: false, seed_generation: setupGeneration()
   };
-  await verifyLocalSource($('setup-backend').value);
+  if (body.chain_source !== 'platform') await verifyLocalSource($('setup-backend').value);
   if (token !== setupSession || setupRevision !== revision || $('setup').hidden) throw new Error('Setup changed. Review it again.');
   const options = await api('wallet/creation-options');
   if (options?.version !== 1 || options.dice_derivation !== 'paperclip-dice-v1' ||
@@ -330,6 +389,8 @@ $('create-wallet').onsubmit = event => { event.preventDefault(); run(event.submi
   const choice = body.seed_generation.method === 'dice' ? 'physical D' + body.seed_generation.sides + ' dice only' : 'secure system randomness';
   if (!await PaperclipReview.ask('Create a new wallet on XBT ' + selected + ' with ' + body.seed_generation.words + ' words from ' + choice + '? For an existing wallet, cancel and restore its complete backup instead.')) return;
   if (token !== setupSession || setupRevision !== revision || $('setup').hidden) throw new Error('Setup changed. Review it again.');
+  if (body.chain_source === 'platform') await verifyLocalSource('installed');
+  if (token !== setupSession || setupRevision !== revision || $('setup').hidden) throw new Error('Setup changed. Review it again.');
   setupPending = true;
   $('setup-password').value = ''; setupDiceClear();
   try { await api('wallet/create-with-entropy', body); }
@@ -337,8 +398,9 @@ $('create-wallet').onsubmit = event => { event.preventDefault(); run(event.submi
   if (token !== setupSession || setupRevision !== revision) return;
   setupPending = false;
   await connectWallet();
-}); };
+}).finally(updateCreateButton); };
 $('setup-lock').onclick = () => {
+  stopNodeCheck();
   setupRevision++; setupDiceClear();
   token = ''; $('setup-password').value = ''; $('setup').hidden = true; $('login').hidden = false;
   status('Setup locked. Unlock to check wallet state.');

@@ -17,7 +17,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
      assert.equal(route.request().method(),'GET','No other mutation is allowed');
      const value=url.pathname==='/api/v1/wallet'?{fingerprint:null}:
       url.pathname==='/api/ui-platform'?{platform}:
-      url.pathname==='/api/v1/wallet/platform-node'?{available:true}:
+      url.pathname==='/api/v1/wallet/platform-node'?(url.searchParams.get('check')==='installed'?{ready:true}:{available:true}):
       url.pathname==='/api/v1/wallet/creation-options'&&supported?
        {version:1,methods:['system','dice'],words:[12,24],dice_derivation:'paperclip-dice-v1'}:{};
      return route.fulfill({json:value});

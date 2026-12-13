@@ -4,11 +4,28 @@ Both wallet packages include the private XBT history adapter. It is optional.
 An indexed XBT node can connect directly. A pruned node uses a local index in
 the same persistent app volume. No additional host service is required.
 
-The adapter is not enabled merely by installing the app. Configure it before
-creating a wallet that uses a pruned backend. The first scan covers XBT history
-from block 961640 and can take hours. Full peers must retain the missing blocks.
+## Installed Knots companion
 
-## Configure
+On StartOS or Umbrel, select the installed XBT node. Paperclip uses Knots RPC
+directly if its transaction index is ready. Otherwise, Paperclip starts the
+private adapter automatically after Knots finishes its initial sync. You do
+not need to enter RPC credentials or configure another adapter.
+
+Keep both services running. The first scan starts at block 961640 and can
+take hours. The setup page checks progress every 15 seconds while you wait.
+If Knots needs a historical block, check that it has a full peer with that
+block. Paperclip checks other eligible peers on subsequent attempts. Once
+the history is current, review the setup and select **Create new wallet**.
+Paperclip never submits the creation request automatically.
+
+On older builds that show an incomplete history error, run
+`python3 /usr/local/lib/paperclip/managed-chain.py status` in the Paperclip
+service terminal if the adapter is active. Check `best_block_height` again
+after a few minutes. If it increases, let the scan continue. Wait for
+`synced` to be true before you reopen setup. If the height stays the same,
+check Knots sync and peer availability. Keep the wallet and index data intact.
+
+## Manual configuration for a separate pruned node
 
 Open a terminal inside the wallet container as its wallet user (uid 1000).
 Run `python3 /usr/local/lib/paperclip/managed-chain.py configure`.
