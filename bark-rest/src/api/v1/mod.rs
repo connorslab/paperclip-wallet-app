@@ -52,6 +52,10 @@ pub fn router(state: &Arc<ServerState>) -> Router<Arc<ServerState>> {
 		.nest("/bitcoin", authed_router(state, bitcoin::router()))
 		.nest("/notifications", notifications::router());
 	#[cfg(feature = "web-ui")]
+	let router = if state.web.as_ref().is_some_and(|web| web.desktop) {
+		router.nest("/desktop-node", authed_router(state, crate::web::desktop_node::router()))
+	} else { router };
+	#[cfg(feature = "web-ui")]
 	let router = router.nest("/joinblaket", authed_router(state, joinblaket::router()));
 	#[cfg(feature = "web-ui")]
 	let router = router.nest("/paired-jars", joinblaket::paired_router());

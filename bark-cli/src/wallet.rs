@@ -555,6 +555,11 @@ pub async fn read_mnemonic(datadir: &Path) -> anyhow::Result<String> {
 }
 
 pub async fn open_wallet(datadir: &Path, user_agent: &str) -> anyhow::Result<Option<BarkWallet>> {
+	open_wallet_with_config(datadir, user_agent, &datadir.join(CONFIG_FILE)).await
+}
+
+/// Open a wallet against a staged desktop connection without changing its saved configuration.
+pub async fn open_wallet_with_config(datadir: &Path, user_agent: &str, config_path: &Path) -> anyhow::Result<Option<BarkWallet>> {
 	debug!("Opening bark wallet in {}", datadir.display());
 
 	// read mnemonic file
@@ -590,7 +595,6 @@ pub async fn open_wallet(datadir: &Path, user_agent: &str) -> anyhow::Result<Opt
 	let properties = db.read_properties().await?.context("failed to read properties")?;
 
 	// Read the config
-	let config_path = datadir.join("config.toml");
 	let mut config = Config::load(properties.network, config_path)
 		.context("error loading bark config file")?;
 

@@ -183,6 +183,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-windows-exe-install-test
-          path: ${{ runner.temp }}/installer/Paperclip-Wallet-0.2.0-windows-x64.exe
+          path: ${{ runner.temp }}/installer/Paperclip-Wallet-0.2.1-windows-x64.exe
           retention-days: 7
           if-no-files-found: error

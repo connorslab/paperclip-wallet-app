@@ -45,6 +45,7 @@
     clearSigning();
   }
   function clearWalletView() {
+    window.dispatchEvent(new Event('paperclip:wallet-cleared'));
     PaperclipUSD.clear();
     PaperclipReceipt.clear();
     $('chain-sending').hidden=true; $('chain-send').inert=false;

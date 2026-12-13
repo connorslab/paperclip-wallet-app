@@ -1,3 +1,9 @@
+## Changing a desktop wallet’s XBT node
+
+Open **Settings → Node connection → Edit connection** in the selected hot wallet. QR accounts follow the wallet server. Choose Electrum / Fulcrum (TLS, optional SHA-256 certificate pin, or Tor for onion addresses) or Knots RPC (username and password). Only use plaintext on a trusted private network. The Jars launcher has its own separate RPC configuration.
+
+Test the connection and check the network and block height. **Save for restart** checks again and stages the change in the wallet’s private data directory. Cancel it in Settings before quitting if needed. Wait for payments and CoinJoins to finish, then quit and reopen the launcher. If opening the wallet with the new settings fails, the launcher tries the original connection. Check the current server in Settings after relaunch. Changes to an existing configuration invalidate any staged switch.
+
 # Native desktop prerequisites
 
 Linux, macOS and Windows packages must embed the same web UI and wallet daemon as

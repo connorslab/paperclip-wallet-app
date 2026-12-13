@@ -185,6 +185,34 @@
 <section><h2>Privacy</h2><p>Lock this browser tab when you’re done. Your wallet service continues its maintenance.</p><button id="settings-lock" class="secondary">Lock this tab</button></section>
 </div>
 <div class="settings-connections">
+<section class="hot-wallet-tool" id="chain-node" hidden>
+<div class="chain-node-heading"><h2>Node connection</h2><span class="step-label" id="chain-network"></span></div>
+<div class="chain-target"><strong id="chain-kind"></strong><span id="chain-current"></span></div>
+<p id="chain-next" hidden></p>
+<div class="actions"><button id="chain-edit" class="secondary">Edit connection</button><button id="chain-discard" class="secondary" hidden>Cancel change</button></div>
+<form id="chain-form" autocomplete="off" hidden>
+<fieldset id="chain-editor">
+<legend class="hint">On-chain data for this wallet</legend>
+<div class="chain-modes">
+<label><input type="radio" name="source" value="electrum" checked>Electrum / Fulcrum</label>
+<label><input type="radio" name="source" value="rpc">Knots RPC</label>
+</div>
+<label>Server address<input id="chain-endpoint" required maxlength="512" autocapitalize="none" spellcheck="false"></label>
+<div id="chain-electrum">
+<p class="hint">Use ssl:// for TLS or tcp:// on your private network. Onion addresses use Tor automatically.</p>
+<label class="chain-check"><input type="checkbox" id="chain-tor">Use bundled Tor</label>
+<label>Certificate SHA-256 (optional)<input id="chain-pin" placeholder="64 hexadecimal digits" maxlength="64" spellcheck="false" autocapitalize="none"></label>
+</div>
+<div id="chain-rpc" hidden>
+<p class="hint">Use a trusted XBT node with the transaction index enabled. Use HTTPS outside your private network.</p>
+<label>RPC username<input id="chain-user" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<label>RPC password<input type="password" id="chain-pass" autocomplete="new-password"></label>
+</div>
+<p class="hint">Only connect to a server you trust. Your Jars and Lightning connections stay separate.</p>
+<div class="actions"><button id="chain-test" type="submit">Test connection</button><button type="button" id="chain-save" hidden>Save for restart</button><button type="button" id="chain-cancel" class="secondary">Cancel</button></div>
+</fieldset></form>
+<p role="status" id="chain-feedback"></p>
+</section>
 <section class="hot-wallet-tool"><h2>Connections</h2><p>Check your wallet service, XBT node, and Ark server.</p><div class="connection-list"><h3>Wallet service</h3><p id="connection-wallet">Not checked</p><h3>XBT node</h3><p id="connection-node">Not checked</p><h3>Ark server</h3><p id="connection-asp">Not checked</p></div><button id="connections-check" class="secondary">Check connections</button><button id="connections-cancel" class="secondary" hidden>Cancel check</button><details><summary>Connection help</summary><p>A node at the latest block may still be indexing older transactions after a snapshot import. Payments may be unavailable until indexing finishes.</p><p>Choose an installed node provider in your platform settings. For a manual connection, update the wallet service configuration. Keep the same XBT network and preserve a complete wallet backup.</p></details></section>
 <section class="cold-wallet-tool"><h2>Connections</h2><p>This QR account uses your wallet server’s XBT node. Refresh the selected wallet to check its balance and history.</p><button data-hot-wallet class="secondary">Manage the hot wallet connection</button></section>
 </div>

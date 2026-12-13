@@ -41,6 +41,7 @@ jobs:
           node scripts/test-withdrawal-review-browser.cjs
           node scripts/test-send-max-browser.cjs
           node scripts/test-receipt-browser.cjs
+          node scripts/test-desktop-node-browser.cjs
           node scripts/test-ark-max-browser.cjs
           node scripts/test-fee-replacement-browser.cjs
           node scripts/test-wallet-transfers-browser.cjs

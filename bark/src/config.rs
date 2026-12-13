@@ -311,12 +311,21 @@ impl Config {
 	/// 2. Config file values
 	/// 3. Network defaults
 	pub fn load(network: Network, path: impl AsRef<Path>) -> anyhow::Result<Config> {
+		Self::from_source(network, config::File::from(path.as_ref()).required(false))
+	}
+
+	/// Parse a proposed desktop configuration with the same precedence as startup.
+	pub fn from_toml(network: Network, contents: &str) -> anyhow::Result<Config> {
+		Self::from_source(network, config::File::from_str(contents, config::FileFormat::Toml))
+	}
+
+	fn from_source(network: Network, source: impl config::Source + Send + Sync + 'static) -> anyhow::Result<Config> {
 		let default = config::Config::try_from(&Self::network_default(network))
 			.expect("default config failed to deconstruct");
 
 		let config = config::Config::builder()
 			.add_source(default)
-			.add_source(config::File::from(path.as_ref()).required(false))
+			.add_source(source)
 			.add_source(config::Environment::with_prefix("BARK"))
 			.build().context("error building config")?
 			.try_deserialize::<Config>().context("error parsing config")?;
@@ -329,6 +338,19 @@ impl Config {
 		}
 
 		Ok(config)
+	}
+
+	/// Test a proposed chain connection without opening a wallet or scanning addresses.
+	pub async fn probe_chain(&self, network: Network) -> anyhow::Result<u32> {
+		let spec = self.chain_source()?;
+		#[cfg(feature = "socks5-proxy")]
+		let proxy = spec.proxy_for_connection(&self.socks5_proxy)?;
+		let chain = crate::chain::ChainSource::new(
+			spec, network, self.fallback_fee_rate,
+			#[cfg(feature = "socks5-proxy")] proxy.as_deref(),
+		).await?;
+		chain.require_version().await?;
+		Ok(chain.tip().await?.into())
 	}
 
 	/// Creates a [crate::chain::ChainSource] instance to communicate with a chain

@@ -432,13 +432,33 @@ fn wallet_create_request_to_create_opts(req: CreateWalletRequest) -> anyhow::Res
 	})
 }
 
+async fn open_startup_wallet(datadir: &std::path::Path, desktop: bool) -> anyhow::Result<Option<bark::Wallet>> {
+	#[cfg(feature = "barkd-web-ui")]
+	if desktop {
+		use bark_rest::web::desktop_node;
+		if let Some(candidate) = desktop_node::pending(datadir)? {
+			// Leave the original untouched until the real wallet opens on the new network source.
+			let opened = tokio::time::timeout(std::time::Duration::from_secs(20),
+				bark_cli::wallet::open_wallet_with_config(datadir, USER_AGENT, &candidate)).await;
+			if let Ok(Ok(Some(wallet))) = opened {
+				desktop_node::commit(datadir)?;
+				return Ok(Some(wallet));
+			}
+			warn!("Node switch failed. Keeping the existing wallet connection.");
+			desktop_node::discard(datadir)?;
+		}
+	}
+	let _ = desktop;
+	open_wallet(datadir, USER_AGENT).await
+}
+
 async fn wallet_state(
 	datadir: PathBuf, auth_token: Option<AuthToken>, expose_mnemonic: bool, shutdown: CancellationToken,
-	host_wallets: Arc<tokio::sync::Mutex<HostWallets>>,
+	host_wallets: Arc<tokio::sync::Mutex<HostWallets>>, desktop: bool,
 ) -> anyhow::Result<bark_rest::ServerStateBuilder> {
 	let opened_wallet = tokio::select! {
 		_ = shutdown.cancelled() => anyhow::bail!("Wallet startup cancelled"),
-		result = open_wallet(&datadir, USER_AGENT) => result?,
+		result = open_startup_wallet(&datadir, desktop) => result?,
 	};
 	if shutdown.is_cancelled() {
 		anyhow::bail!("Wallet startup cancelled");
@@ -615,7 +635,7 @@ async fn main() -> anyhow::Result<()>{
 	};
 
 	let host_wallets = Arc::new(tokio::sync::Mutex::new(HostWallets::default()));
-	let builder = wallet_state(datadir.clone(), auth_token.clone(), cli.expose_mnemonic, shutdown.clone(), host_wallets.clone()).await?;
+	let builder = wallet_state(datadir.clone(), auth_token.clone(), cli.expose_mnemonic, shutdown.clone(), host_wallets.clone(), cli.desktop_handoff).await?;
 
 	// Serve the embedded bark-web SPA from the same origin as the REST API.
 	#[cfg(feature = "barkd-web-ui")]
@@ -623,6 +643,7 @@ async fn main() -> anyhow::Result<()>{
 		None
 	} else {
 		Some(bark_rest::web::WebConfig {
+			desktop: cli.desktop_handoff,
 			ark_server: cli.ui_default_ark_server.clone(),
 			chain_source: cli.ui_default_chain_source.clone(),
 			network: cli.ui_default_network.clone(),
@@ -634,10 +655,12 @@ async fn main() -> anyhow::Result<()>{
 	#[cfg(feature = "barkd-web-ui")]
 	let builder = if !cli.no_ui {
 		let defaults = bark_rest::web::WebConfig {
+			desktop: cli.desktop_handoff,
 			ark_server: cli.ui_default_ark_server.clone(), chain_source: cli.ui_default_chain_source.clone(),
 			network: cli.ui_default_network.clone(), wallet_data_path: String::new(), datadir: PathBuf::new(),
 		};
 		let shutdown = shutdown.clone();
+		let desktop = cli.desktop_handoff;
 		let expose_mnemonic = cli.expose_mnemonic;
 		let open: Arc<bark_rest::profiles::OpenProfile> = Arc::new(move |path| {
 			let auth = auth_token.clone();
@@ -646,7 +669,7 @@ async fn main() -> anyhow::Result<()>{
 			let mut web = defaults.clone();
 			web.wallet_data_path = path.display().to_string(); web.datadir = path.clone();
 			Box::pin(async move {
-				Ok(wallet_state(path, auth, expose_mnemonic, shutdown.clone(), host_wallets).await?.web(web).build(shutdown))
+				Ok(wallet_state(path, auth, expose_mnemonic, shutdown.clone(), host_wallets, desktop).await?.web(web).build(shutdown))
 			})
 		});
 		builder.profiles(Arc::new(bark_rest::profiles::Profiles::open(&datadir, open).await?))
@@ -729,13 +752,13 @@ mod test {
 		identities.lock().await.claim(&root.join("existing"), Identity::new(bitcoin::Network::Regtest, &phrase)).unwrap();
 		let shutdown = CancellationToken::new();
 		let auth = AuthToken::new([9;32]);
-		let builder = wallet_state(root.clone(), Some(auth.clone()), false, shutdown.clone(), identities.clone()).await.unwrap();
+		let builder = wallet_state(root.clone(), Some(auth.clone()), false, shutdown.clone(), identities.clone(), false).await.unwrap();
 		let open: Arc<bark_rest::profiles::OpenProfile> = Arc::new({
 			let shutdown = shutdown.clone(); let identities = identities.clone(); let auth = auth.clone();
 			move |path| {
 				let shutdown = shutdown.clone(); let identities = identities.clone(); let auth = auth.clone();
 				Box::pin(async move {
-					Ok(wallet_state(path, Some(auth), false, shutdown.clone(), identities).await?.build(shutdown))
+					Ok(wallet_state(path, Some(auth), false, shutdown.clone(), identities, false).await?.build(shutdown))
 				})
 			}
 		});

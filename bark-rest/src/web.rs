@@ -17,6 +17,7 @@ use crate::ServerState;
 use crate::auth::authed_router;
 
 mod price;
+pub mod desktop_node;
 
 /// The bark-web distribution staged by build.rs from the directory the
 /// BARK_WEB_DIST env var pointed at during the build. Empty when the var
@@ -29,6 +30,7 @@ const LOG_DOWNLOAD_NAME: &str = "barkd-debug.log";
 
 #[derive(Clone)]
 pub struct WebConfig {
+	pub desktop: bool,
 	pub ark_server: String,
 	pub chain_source: String,
 	pub network: String,

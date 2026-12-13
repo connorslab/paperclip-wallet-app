@@ -173,7 +173,7 @@ jobs:
       - name: Install and upgrade the Debian package in the disposable runner
         run: |
           set -euo pipefail
-          for version in 0.1.99 0.2.0; do
+          for version in 0.2.0 0.2.1; do
             package="$RUNNER_TEMP/paperclip-wallet-$version.deb"
             deployment/desktop/linux/build-deb.sh "$RUNNER_TEMP/Relocated Jars Preview" "$version" "$package"
             sudo dpkg -i "$package"
@@ -185,7 +185,7 @@ jobs:
           test ! -e /usr/bin/paperclip-wallet
       - name: Verify declared desktop dependencies in a clean Ubuntu container
         run: |
-          docker run --rm -v "$RUNNER_TEMP/paperclip-wallet-0.2.0.deb:/tmp/paperclip.deb:ro" ubuntu:24.04 sh -ec '
+          docker run --rm -v "$RUNNER_TEMP/paperclip-wallet-0.2.1.deb:/tmp/paperclip.deb:ro" ubuntu:24.04 sh -ec '
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/paperclip.deb
             useradd --create-home wallet-test
@@ -196,7 +196,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-linux-deb-install-test
-          path: ${{ runner.temp }}/paperclip-wallet-0.2.0.deb
+          path: ${{ runner.temp }}/paperclip-wallet-0.2.1.deb
           retention-days: 7
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
