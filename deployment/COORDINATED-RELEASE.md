@@ -12,6 +12,41 @@ sections identify the builds tested on each platform. Do not reuse an uploaded
 build number, rewrite an existing release tag, or replace a published binary in
 place.
 
+## Desktop and server beta 8, December 13, 2026
+
+[Wallet directory](https://paperclip-xbt.xyz/wallet/) · [Wallet source](https://github.com/connorslab/paperclip-wallet-app/commit/1c4a2f404b12c3eafe01de1a7baeae8aca2c62a5)
+
+The on-chain card opens on native SegWit (BIP84) for supported hot wallets. Select Taproot (BIP86) to use existing Taproot funds. The choice stays with the hot wallet in that tab. Switching resets the previous receive QR, address and send draft. It never moves coins. Paired public wallets retain their own address type.
+
+Immature mining rewards appear separately from confirmed funds. The balance shows the range of remaining block waits, with an approximate time based on 144 blocks per day. Each UTXO shows its own first eligible block and flags extended coinbase maturity. Only eligible coins can be selected for Send Max. In the offline staggered-rewards test, synthetic blocks unlocked two rewards 100 blocks apart on each address type. The locked balance fell from 300,000 to 200,000 to zero sats. Run `PAPERCLIP_XBT_MAINNET=1 cargo test -p bark-rest --features web-ui --test extended_rewards` to enable both descriptor types for this temporary wallet fixture.
+
+| Distribution | Verification |
+| --- | --- |
+| [StartOS 0.10.0:22](https://github.com/connorslab/paperclip-wallet-startos/releases/tag/v0.10.0-beta.8) | Both [signed packages](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49086251052) passed [upgrade from revision 20](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49089691626) with encrypted Jars and bond withdrawal recovery checks. [Registry publication](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49090156974) passed for x86_64 and aarch64. |
+| [Umbrel 0.10.5](https://github.com/connorslab/paperclip-umbrel-app-store/releases/tag/v0.10.0-beta.8) | [AMD64 and ARM64 checks](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49086245961) passed. Verified both image indexes, all 49 distinct layers and the [published community store files](https://github.com/connorslab/paperclip-umbrel-app-store/commit/24aec97e4be4623640d8ac441a5b21e1c5e67370). |
+| [Linux and Windows 0.2.2](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.8) | The [Debian package](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49086230969) matched the distribution daemon. The [Windows EXE](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49086230882) uses the approved self-signed beta certificate with a verified timestamp. Windows can warn about an untrusted publisher. [Upgrade from 0.2.1 and removal](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49089445705) preserved a data marker on both platforms. |
+
+[Browser checks](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49086230900) passed on rerun after a Krux removal control timed out. The same flow passed three additional local runs. All signed checksum manifests verified, and anonymous installer and package downloads matched. Isolated tests used synthetic transactions and regtest fixtures. No live payments were made. Production acceptance remains separate.
+
+## Umbrel beta 7, December 13, 2026
+
+[Umbrel 0.10.4](https://github.com/connorslab/paperclip-umbrel-app-store/releases/tag/v0.10.0-beta.7) fixed fresh setup when Tor created state in the wallet directory. Update in place without deleting data or forcing wallet creation. Umbrel 0.10.5 and StartOS revision 22 include this fix.
+
+## Desktop and server beta 6, December 13, 2026
+
+The [wallet directory](https://paperclip-xbt.xyz/wallet/) lists the desktop and server releases. The on-chain dashboard, coin and address views, experimental Ark flows, payment review and receipts are shared. Desktop adds a per-wallet **Settings → Node connection** section for Electrum, Fulcrum and Knots RPC. The Jars connection stays separate. Mobile versions are unchanged.
+
+| Distribution | Verification |
+| --- | --- |
+| [StartOS 0.10.0:20](https://github.com/connorslab/paperclip-wallet-startos/releases/tag/v0.10.0-beta.6) | Both architectures passed native package signature checks and [archived upgrades from revision 18](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49075648799). [Registry publication](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49076533927) passed. |
+| [Umbrel 0.10.3](https://github.com/connorslab/paperclip-umbrel-app-store/releases/tag/v0.10.0-beta.6) | [Community store](https://github.com/connorslab/paperclip-umbrel-app-store/commit/ccc1358cab9c386c131e2415b5a242593a9cbe7d) preserves the Bitcoin provider selection and all data mounts. [AMD64 and ARM64 tests](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49075224800) covered the integrated Jars stack and stopped-volume restore. Anonymous pulls verified the two published image indexes and all 49 distinct layers. |
+| [Linux 0.2.1](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.6) | The [amd64 Debian package](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49076233159) contains the verified distribution daemon. [Upgrade from public 0.2.0 and removal](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49079991908) preserved a test data marker. |
+| [Windows 0.2.1](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.6) | The [release-profile installer](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49076743864) has the owner-approved self-signed beta publisher and a verified RFC 3161 timestamp. [Upgrade, reinstall and removal](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49078926192) preserved the test data marker. Windows reports an untrusted root under default policy. |
+
+The [browser suite](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49076233157) includes desktop node editing. Run `python3 scripts/test-desktop-node-daemon.py target/debug` after building both CLIs with the web UI to exercise the authenticated switch, cancellation and offline fallback using an unfunded regtest wallet. This checks a server becoming unavailable during a switch. It requires a running wallet to initiate the change.
+
+These are beta checks. The isolated tests did not send live funds. Production acceptance remains separate.
+
 ## Mobile LND connection hotfix, December 1, 2026
 
 iOS 0.2.0 (85) is available to external testers in the Paperclip Beta group. The setup screen distinguishes TLS negotiation and certificate failures from an incorrect REST endpoint or a rejected macaroon. It accepts colon-separated SHA-256 certificate fingerprints and explains which LND access presets cover connection checks and payments. All 147 Swift tests and the native setup UI test passed. An iOS 27.2 simulator verified pinned HTTPS and confirmed that failed TLS checks sent no macaroon. [Public TestFlight](https://testflight.apple.com/join/GJNNFBEj)
