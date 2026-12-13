@@ -93,6 +93,13 @@ def run(root, socks_port=None):
             super().setup()
             self.connection.settimeout(30)
 
+        def end_headers(self):
+            # The filter closes after rejecting an unread request body. Tell
+            # HTTP/1.1 clients before they reuse the socket for another RPC.
+            if self.close_connection:
+                self.send_header('Connection', 'close')
+            super().end_headers()
+
     class Server(ThreadingHTTPServer):
         # In-flight requests are not replayed when the parent disappears. Their
         # owner must reconcile its durable payment/rescan state on next startup.

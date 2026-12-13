@@ -151,7 +151,9 @@ class NativeRPC(NodeFixture):
         self.assertEqual(ready['connection_id'],saved['connection_id'])
         endpoint=f'http://127.0.0.1:{ready["port"]}'
         with httpx.Client(trust_env=False) as client:
-            self.assertEqual(client.post(endpoint,json=self.request('listwallets')).status_code,401)
+            denied=client.post(endpoint,json=self.request('listwallets'))
+            self.assertEqual(denied.status_code,401)
+            self.assertEqual(denied.headers.get('connection'),'close')
             response=client.post(endpoint,json=self.request('listwallets'),auth=(ready['username'],ready['password']))
         self.assertEqual(response.json()['result'],[WALLET])
         child.stdin.close(); self.assertEqual(child.wait(timeout=6),0)
