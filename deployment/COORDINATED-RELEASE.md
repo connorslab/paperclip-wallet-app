@@ -18,6 +18,25 @@ place.
 2. Update the Paperclip Wallet card on the [Start9 registry page](https://start9.paperclip-xbt.xyz/) and the StartOS section of the [wallet directory](https://paperclip-xbt.xyz/wallet/). The registry upload leaves the public page unchanged.
 3. Open both pages without signing in. Check the package revision and beta number. Follow the release links and verify that both pages point to the same GitHub release and signed downloads.
 
+## Web wallet beta 10, December 13, 2026
+
+[Wallet source](https://github.com/connorslab/paperclip-wallet-app/commit/377c7b6fef91aec6bf233361d9167dbdf0839394) · [Browser tests](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49169691995) · [Downloads](https://paperclip-xbt.xyz/wallet/)
+
+Setup checks Knots BLAKE2b transaction history before creating a wallet and displays the remaining blocks while the managed index catches up. If historical blocks are missing, the index can try other full peers. Incomplete, stale or wrong-chain history still blocks creation.
+
+For **new wallets only**, the web app displays 12 or 24 numbered words, hides them, then requires all the words in order before saving. Server users need HTTPS or Tor for this step. The desktop launcher uses loopback. **Existing wallets never require seed entry to update.** Retain the full app backup, including Ark and Jars, and finish pending payments and CoinJoins before updating.
+
+All 31 local web checks and six daemon setup cases passed. Two browser runs created and reopened isolated regtest wallets through the real daemon with 12 and 24 words. Checks covered mismatches, cancellation, superseded challenges and restart. These tests used no live funds and did not establish the current sync state of any installed node.
+
+| Platform | Publication and upgrade evidence |
+| --- | --- |
+| [StartOS 0.10.0:24](https://github.com/connorslab/paperclip-wallet-startos/releases/tag/v0.10.0-beta.10) | Both [native packages](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49169694246) matched the existing package signer. [Upgrades from revisions 22 and 23](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49174855907) passed on x86-64 and ARM64, including encrypted Jars recovery. [Registry publication](https://github.com/connorslab/paperclip-wallet-startos/actions/runs/49175670061) succeeded for both. |
+| [Umbrel 0.10.7](https://github.com/connorslab/paperclip-umbrel-app-store/releases/tag/v0.10.0-beta.10) | [AMD64 and ARM64 tests](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49169692594) covered installation, upgrade and stopped-volume recovery. Both [published image indexes](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49172882753) and 49 layers verified anonymously. The public [community catalog](https://github.com/connorslab/paperclip-umbrel-app-store/commit/2272340fe3e653e16abe80b49f1a7110cbada236) manifest and Compose file matched the tested files. |
+| [Linux 0.2.4](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.10) | The [amd64 Debian package](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49169691985) matched the reviewed daemon and UI. [Upgrade from 0.2.3 and removal](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49173559139) preserved a test data marker. |
+| [Windows 0.2.4](https://github.com/connorslab/paperclip-wallet-app/releases/tag/v0.10.0-beta.10-windows) | The [native build](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49169692006) and [signed upgrade from 0.2.3](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49172174056) passed, including reinstall and removal. The public x64 installer matched the pinned self-signed publisher and the DigiCert timestamp verified. Windows may show a SmartScreen warning. |
+
+The four signed checksum manifests verified against the Paperclip release key. Anonymous downloads of all 36 GitHub assets matched the staged copies. The [wallet directory](https://paperclip-xbt.xyz/wallet/#server) and [Start9 page](https://start9.paperclip-xbt.xyz/) displayed the new versions at 390 and 1280 pixels. Both linked to the same StartOS release, and the installer links returned HTTP 200. Native mobile and macOS releases were unchanged.
+
 ## Web wallet beta 9, December 13, 2026
 
 [Shared UI and payment code](https://github.com/connorslab/paperclip-wallet-app/commit/cc9d7c43a1a3096a88aec969f4f8b485d0f77ce6) · [Browser tests](https://github.com/connorslab/paperclip-wallet-app/actions/runs/49135437062) · [Wallet downloads](https://paperclip-xbt.xyz/wallet/)
