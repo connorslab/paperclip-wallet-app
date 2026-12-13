@@ -1,0 +1,75 @@
+name: Check 0.2.3 desktop installers against previous signed releases
+on:
+  push:
+    branches: [codex/verify-windows-beta-9]
+permissions:
+  contents: write
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - name: Fetch the previous public installer and pinned candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+            ext=windows-x64.exe
+            old=45d8c7c988bccf51b862255e5ddd84f2a48dc4fbfb6b0ff180b6098288394f89
+            new=edc3956449626d50b15e8013fbf11e0bc194946f6015b4e4cb9a3f35444f5c8f
+          gh release download v0.10.0-beta.8 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.2-$ext"
+          gh release download v0.10.0-beta.9-windows -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.3-$ext"
+          printf '%s  %s\n' "$old" "Paperclip-Wallet-0.2.2-$ext" "$new" "Paperclip-Wallet-0.2.3-$ext" | sha256sum -c -
+      - name: Verify publisher and test signed installation, upgrade, reinstall and removal
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $install = Join-Path $env:LOCALAPPDATA 'Programs\Paperclip Wallet'
+          $data = Join-Path $env:LOCALAPPDATA 'Paperclip'
+          if ((Test-Path $install) -or (Test-Path $data)) { throw 'Fresh runner required' }
+          New-Item -ItemType Directory -Path $data | Out-Null
+          $marker = Join-Path $data 'installer-test.txt'
+          $expected = [guid]::NewGuid().ToString()
+          Set-Content -LiteralPath $marker -Value $expected
+          function Run-CheckedInstaller([string] $exe) {
+            $proc = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw 'Installer failed' }
+            if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $expected) { throw 'User data changed' }
+          }
+          foreach ($version in '0.2.2','0.2.3','0.2.3') {
+            $exe = Join-Path $PWD "Paperclip-Wallet-$version-windows-x64.exe"
+            $signature = Get-AuthenticodeSignature -FilePath $exe
+            $leaf = $signature.SignerCertificate.GetCertHashString('SHA256')
+            if ($leaf -ne '50584a1e0f5445accb33b3742a7764475cff461daf65d33ad7635d397c866ca8') { throw 'Unexpected Windows signer' }
+            if (!$signature.TimeStamperCertificate -or $signature.Status -eq 'HashMismatch') { throw 'Invalid timestamp or corrupted EXE' }
+            $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
+            $null = $chain.Build($signature.SignerCertificate)
+            $trust = ($chain.ChainStatus.Status -join ',')
+            Write-Output "Authenticode policy $($signature.StatusMessage) and chain $trust"
+            if ($trust -ne 'UntrustedRoot') { throw "Unexpected default trust result $trust" }
+            $chain.ChainPolicy.TrustMode = 'CustomRootTrust'
+            $null = $chain.ChainPolicy.CustomTrustStore.Add($signature.SignerCertificate)
+            if (!$chain.Build($signature.SignerCertificate)) { throw 'Pinned publisher verification failed' }
+            $tsa = [Security.Cryptography.X509Certificates.X509Chain]::new()
+            if (!$tsa.Build($signature.TimeStamperCertificate)) { throw 'Timestamp certificate chain failed' }
+            Write-Output "$version publisher $leaf, default trust $($signature.Status), timestamp $($signature.TimeStamperCertificate.Subject)"
+            Run-CheckedInstaller $exe
+            foreach ($file in 'PaperclipLauncher.exe','paperclip-walletd.exe','PaperclipJars\PaperclipJars.exe','PaperclipTor\tor\tor.exe','runtime.json') {
+              if (!(Test-Path (Join-Path $install $file))) { throw "Missing $file" }
+            }
+            if ($version -eq '0.2.3') {
+              $bytes = [IO.File]::ReadAllBytes((Join-Path $install 'paperclip-walletd.exe'))
+              $text = [Text.Encoding]::ASCII.GetString($bytes)
+              if (!$text.Contains('coin-picker') -or !$text.Contains('chooseCoins')) { throw 'Missing coin control' }
+              if (!$text.Contains('payment-immature')) { throw 'Missing CBM notice' }
+              if (!$text.Contains('segwit_account')) { throw 'Missing SegWit account capability' }
+            }
+          }
+          Run-CheckedInstaller (Join-Path $install 'unins000.exe')
+          if (Test-Path (Join-Path $install 'PaperclipLauncher.exe')) { throw 'Uninstall failed' }
