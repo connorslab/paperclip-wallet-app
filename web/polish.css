@@ -1254,3 +1254,34 @@ dialog::backdrop {background:#060c16b8;backdrop-filter:blur(5px)}
   #chain-send .compose-amount:has(:checked)>label:first-child::after {height:48px}
   #chain-send .compact-check {min-height:36px}
 }
+
+/* A private, numbered backup and a blank verification grid in the same order. */
+#seed-backup {
+  color:var(--text);width:min(720px,calc(100vw - 24px));max-width:none;max-height:94dvh;
+  padding:clamp(16px,3vw,28px);overscroll-behavior:contain;
+}
+.seed-heading-row,.seed-actions {display:flex;align-items:center;justify-content:space-between;gap:10px}
+#seed-backup .eyebrow {font-size:12px;color:var(--orange);font-weight:650;letter-spacing:.06em;text-transform:uppercase}
+#seed-backup h2 {margin:10px 0;font-size:clamp(22px,4vw,28px);letter-spacing:-.03em}
+#seed-backup p {font-size:14px;line-height:1.55;margin:10px 0 16px;color:var(--muted)}
+#seed-backup #seed-feedback {color:#ffae91;font-weight:600}
+#seed-feedback:empty {display:none}
+#seed-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;user-select:none}
+#seed-grid>div {display:flex;align-items:center;min-width:0;background:#0d1624;border:1px solid var(--stroke);border-radius:10px;min-height:44px}
+#seed-grid>div:focus-within {border-color:var(--orange);box-shadow:0 0 0 1px var(--orange)}
+#seed-grid span {font-size:12px;color:var(--muted);min-width:30px;text-align:center;font-variant-numeric:tabular-nums}
+#seed-grid strong,#seed-grid input {font:550 16px/1.25 system-ui;letter-spacing:0}
+#seed-grid input {background:transparent;min-width:0;border:0;box-shadow:none;outline:none;margin:0;padding:10px 2px}
+#seed-grid input:not(:focus) {-webkit-text-security:disc}
+#seed-backup button {margin:0}
+#seed-backup #seed-next {margin-left:auto}
+@media(max-width:630px){#seed-grid {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:480px){
+  #seed-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #seed-grid[data-mode=write]>div {min-height:34px}
+  #seed-grid[data-mode=write] {gap:5px}
+  .seed-actions {flex-direction:column-reverse}
+  .seed-actions button {width:100%}
+  #seed-backup button {padding-inline:10px}
+}
+@media print {#seed-backup[open] {display:none!important}}

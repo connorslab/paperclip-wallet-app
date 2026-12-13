@@ -126,6 +126,20 @@ def check(binary):
                     options = json.loads(request('/api/v1/wallet/creation-options', token)[0])
                     assert options['version'] == 1 and options['methods'] == ['system', 'dice']
                     assert options['words'] == [12, 24] and options['dice_sides'] == [6, 12, 20]
+                    assert b'id="seed-backup"' in request('/')[0]
+                    for path in ('prepare-seed', 'create-verified'):
+                        try:
+                            request('/api/v1/wallet/' + path, method='POST', body={})
+                            raise AssertionError('Unauthenticated seed request')
+                        except HTTPError as error:
+                            assert error.code == 401
+                    for generation in ({'method':'system','words':24},
+                                       {'method':'dice','words':12,'sides':6,
+                                        'rolls':[1,2,3,4,5,6]*9,'fair_dice_acknowledged':True}):
+                        draft, headers = request('/api/v1/wallet/prepare-seed', token, method='POST', body=generation)
+                        assert 'no-store' in headers.get('Cache-Control', '')
+                        assert len(json.loads(draft)['words'].split()) == generation['words']
+                        assert json.loads(request('/api/v1/wallet', token)[0]) == {'fingerprint':None}
                     # Invalid entropy must fail before keys, configuration or RPC
                     # access. These predictable inputs are not real seed material.
                     for generation, expected in [

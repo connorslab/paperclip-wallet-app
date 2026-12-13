@@ -349,10 +349,10 @@ function setupSeedDisplay() {
 function setupGeneration() {
   const method = $('setup-seed-method').value, words = Number($('setup-seed-words').value);
   if (!['system','dice'].includes(method) || ![12,24].includes(words)) throw new Error('Choose a seed source and 12 or 24 words.');
-  if (method === 'system') return {method, words};
   const host = window.location.hostname;
   if (window.location.protocol !== 'https:' && !['localhost','127.0.0.1','[::1]'].includes(host) && !/^[a-z2-7]{56}\.onion$/.test(host))
-    throw new Error('Use HTTPS, your Tor onion address, or a local desktop connection before entering private dice rolls.');
+    throw new Error('Use HTTPS, your Tor onion address, or a local desktop connection to back up your seed. This connection is not private.');
+  if (method === 'system') return {method, words};
   const sides = Number($('setup-dice-sides').value), rolls = setupDiceRolls();
   if (![6,12,20].includes(sides) || rolls.length < {6:50,12:36,20:30}[sides] * (words === 24 ? 2 : 1) || !$('setup-dice-ack').checked)
     throw new Error('Complete the required rolls and confirm that you used fair physical dice.');
@@ -361,46 +361,165 @@ function setupGeneration() {
 for (const id of ['setup-seed-method','setup-dice-sides']) $(id).onchange = setupDiceClear;
 $('setup-seed-words').onchange = () => { $('setup-dice-ack').checked = false; setupSeedDisplay(); };
 $('setup-dice-rolls').oninput = setupSeedDisplay;
+// Keep the phrase out of forms, storage, session history and global messages.
+// Cancel before creation when the page goes into the background.
+let cancelSeedBackup;
+function verifySeedBackup(phrase, count) {
+  if (typeof phrase !== 'string' || !/^[a-z]+( [a-z]+)*$/.test(phrase) || phrase.split(' ').length !== count)
+    throw new Error('Could not prepare the seed. Update your Paperclip host and try again.');
+  const dialog = $('seed-backup'), grid = $('seed-grid'), next = $('seed-next');
+  const back = $('seed-back'), feedback = $('seed-feedback');
+  return new Promise(resolve => {
+    let inputs = [], checking = false;
+    function clear() {
+      for (const input of inputs) input.value = '';
+      inputs = [];
+      grid.replaceChildren();
+      feedback.textContent = '';
+    }
+    function finish(value) {
+      clearTimeout(timer);
+      clear();
+      phrase = '';
+      cancelSeedBackup = null;
+      next.onclick = back.onclick = $('seed-cancel').onclick = dialog.oncancel = dialog.onclose = null;
+      dialog.close();
+      resolve(value);
+    }
+    function render(verify) {
+      clear();
+      checking = verify;
+      grid.dataset.mode = verify ? 'verify' : 'write';
+      $('seed-stage').textContent = verify ? 'Seed backup \u00b7 2 of 2' : 'Seed backup \u00b7 1 of 2';
+      $('seed-heading').textContent = verify ? 'Verify your backup' : 'Write down your seed';
+      $('seed-instructions').textContent = verify
+        ? 'Type all ' + count + ' words from your backup in order. Press Space or Enter to move to the next word.'
+        : 'Write all ' + count + ' words on paper in this order. Do not take a screenshot. Stay on this page. Setup discards this seed if you leave or after 30 minutes.';
+      back.hidden = !verify;
+      next.textContent = verify ? 'Verify and create wallet' : 'I wrote them down';
+      const words = verify ? [] : phrase.split(' ');
+      for (let i = 0; i < count; i++) {
+        const cell = document.createElement('div'), number = document.createElement('span');
+        number.textContent = String(i + 1);
+        cell.append(number);
+        if (verify) {
+          const input = document.createElement('input');
+          input.setAttribute('aria-label', 'Seed word ' + (i + 1));
+          input.autocomplete = 'off';
+          input.autocapitalize = 'none';
+          input.spellcheck = false;
+          input.setAttribute('autocorrect', 'off');
+          input.maxLength = 8;
+          input.onpaste = input.ondrop = event => event.preventDefault();
+          input.oninput = () => { feedback.textContent = ''; };
+          input.onkeydown = event => {
+            if (event.key !== ' ' && event.key !== 'Enter') return;
+            event.preventDefault();
+            if (input.value.trim()) (inputs[i + 1] || next).focus();
+          };
+          inputs.push(input);
+          cell.append(input);
+        } else {
+          const word = document.createElement('strong');
+          word.textContent = words[i];
+          cell.append(word);
+        }
+        grid.append(cell);
+      }
+      if (verify) inputs[0].focus();
+      else $('seed-cancel').focus();
+      dialog.scrollTop = 0;
+    }
+    cancelSeedBackup = () => finish(null);
+    const timer = setTimeout(cancelSeedBackup, 30 * 60 * 1000);
+    dialog.oncancel = event => { event.preventDefault(); finish(null); };
+    dialog.onclose = () => { if (!dialog.open) finish(null); };
+    $('seed-cancel').onclick = cancelSeedBackup;
+    back.onclick = () => render(false);
+    next.onclick = () => {
+      if (!checking) return render(true);
+      const typed = inputs.map(input => input.value.trim().toLowerCase());
+      const empty = typed.indexOf('');
+      if (empty >= 0) {
+        feedback.textContent = 'Enter every word before you continue.';
+        inputs[empty].focus();
+      } else if (typed.join(' ') !== phrase) {
+        feedback.textContent = 'The words do not match. Check the spelling and order, or review the words again.';
+        feedback.scrollIntoView({block:'nearest'});
+      } else {
+        finish(typed.join(' '));
+      }
+    };
+    dialog.showModal();
+    render(false);
+  });
+}
 // A revision also invalidates a review if fields change and then change back.
 let setupRevision = 0;
 $('create-wallet').addEventListener('input', () => { setupRevision++; });
 $('create-wallet').addEventListener('change', () => { setupRevision++; });
-window.addEventListener('pagehide', () => { setupRevision++; setupDiceClear(); });
+window.addEventListener('pagehide', () => { cancelSeedBackup?.(); setupRevision++; setupDiceClear(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { setupRevision++; setupDiceClear(); if (!$('setup').hidden) PaperclipReview.cancel(); }
+  if (document.hidden) { cancelSeedBackup?.(); setupRevision++; setupDiceClear(); if (!$('setup').hidden) PaperclipReview.cancel(); }
 });
-$('create-wallet').onsubmit = event => { event.preventDefault(); run(event.submitter, async () => {
-  if (!token || setupPending) throw new Error('Lock and unlock to check whether the previous setup completed before retrying.');
-  const setupSession = token, revision = setupRevision;
-  const selected = $('setup-network').value;
-  if (!['mainnet', 'regtest'].includes(selected) || !$('setup-ack').checked) throw new Error('Choose the network and confirm the backup requirement.');
-  const body = {
-    network: selected, ark_server: endpoint('setup-asp', ['http:', 'https:']),
-    chain_source: setupChainSource(), force: false, seed_generation: setupGeneration()
-  };
-  if (body.chain_source !== 'platform') await verifyLocalSource($('setup-backend').value);
-  if (token !== setupSession || setupRevision !== revision || $('setup').hidden) throw new Error('Setup changed. Review it again.');
-  const options = await api('wallet/creation-options');
-  if (options?.version !== 1 || options.dice_derivation !== 'paperclip-dice-v1' ||
-      !Array.isArray(options.methods) || !Array.isArray(options.words) ||
-      !options.methods?.includes(body.seed_generation.method) || !options.words?.includes(body.seed_generation.words))
-    throw new Error('Update your Paperclip host before creating a wallet with these entropy options.');
-  if (token !== setupSession || setupRevision !== revision || $('setup').hidden) throw new Error('Setup changed. Review it again.');
-  const choice = body.seed_generation.method === 'dice' ? 'physical D' + body.seed_generation.sides + ' dice only' : 'secure system randomness';
-  if (!await PaperclipReview.ask('Create a new wallet on XBT ' + selected + ' with ' + body.seed_generation.words + ' words from ' + choice + '? For an existing wallet, cancel and restore its complete backup instead.')) return;
-  if (token !== setupSession || setupRevision !== revision || $('setup').hidden) throw new Error('Setup changed. Review it again.');
-  if (body.chain_source === 'platform') await verifyLocalSource('installed');
-  if (token !== setupSession || setupRevision !== revision || $('setup').hidden) throw new Error('Setup changed. Review it again.');
-  setupPending = true;
-  $('setup-password').value = ''; setupDiceClear();
-  try { await api('wallet/create-with-entropy', body); }
-  finally { body.seed_generation.rolls?.fill(0); }
-  if (token !== setupSession || setupRevision !== revision) return;
-  setupPending = false;
-  await connectWallet();
-}).finally(updateCreateButton); };
+$('create-wallet').onsubmit = event => {
+  event.preventDefault();
+  if (runningControls.has($('setup-create'))) return;
+  run($('setup-create'), async () => {
+    if (!token || setupPending) throw new Error('Lock and unlock to check whether the previous setup completed before retrying.');
+    const context = walletContext(), revision = setupRevision;
+    function checkSetup() {
+      if (!currentWallet(context) || setupRevision !== revision || $('setup').hidden || document.hidden)
+        throw new Error('Setup changed. Review it again.');
+    }
+    const selected = $('setup-network').value;
+    if (!['mainnet', 'regtest'].includes(selected) || !$('setup-ack').checked) throw new Error('Choose the network and confirm the backup requirement.');
+    const body = {
+      network: selected, ark_server: endpoint('setup-asp', ['http:', 'https:']),
+      chain_source: setupChainSource(), force: false, seed_generation: setupGeneration()
+    };
+    if (body.chain_source !== 'platform') await verifyLocalSource($('setup-backend').value);
+    checkSetup();
+    const options = await api('wallet/creation-options');
+    if (options?.version !== 1 || options.dice_derivation !== 'paperclip-dice-v1' ||
+        !Array.isArray(options.methods) || !Array.isArray(options.words) ||
+        !options.methods?.includes(body.seed_generation.method) || !options.words?.includes(body.seed_generation.words))
+      throw new Error('Update your Paperclip host before creating a wallet with these entropy options.');
+    checkSetup();
+    const choice = body.seed_generation.method === 'dice' ? 'physical D' + body.seed_generation.sides + ' dice only' : 'secure system randomness';
+    if (!await PaperclipReview.ask('Create a new wallet on XBT ' + selected + ' with ' + body.seed_generation.words + ' words from ' + choice + '? The next screen shows your private seed. Make sure no one can see it. For an existing wallet, cancel and restore its complete backup instead.')) return;
+    checkSetup();
+    if (body.chain_source === 'platform') await verifyLocalSource('installed');
+    checkSetup();
+    const {seed_generation, ...wallet} = body;
+    setupDiceClear();
+    let prepared;
+    try { prepared = await api('wallet/prepare-seed', seed_generation); }
+    catch { throw new Error('Could not prepare a seed. Check the host connection and version. No wallet was created.'); }
+    finally { seed_generation.rolls?.fill(0); }
+    checkSetup();
+    const verification = verifySeedBackup(prepared?.words, seed_generation.words);
+    prepared = null;
+    const words = await verification;
+    if (!words) {
+      if (currentWallet(context) && !$('setup').hidden) status('Setup cancelled. Discard this backup. No wallet was created.');
+      return;
+    }
+    checkSetup();
+    await verifyLocalSource($('setup-backend').value);
+    checkSetup();
+    setupPending = true;
+    $('setup-password').value = '';
+    status('Creating your wallet\u2026');
+    await api('wallet/create-verified', {wallet, words});
+    if (!currentWallet(context) || setupRevision !== revision) return;
+    setupPending = false;
+    await connectWallet();
+  }).finally(updateCreateButton);
+};
 $('setup-lock').onclick = () => {
   stopNodeCheck();
+  cancelSeedBackup?.();
   setupRevision++; setupDiceClear();
   token = ''; $('setup-password').value = ''; $('setup').hidden = true; $('login').hidden = false;
   status('Setup locked. Unlock to check wallet state.');

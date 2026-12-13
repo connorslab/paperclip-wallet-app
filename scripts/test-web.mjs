@@ -15,7 +15,7 @@ function fixture(network, lightningEnabled = true, empty = false) {
     return elements.get(id);
   };
   let failPath = null;
-  const context = vm.createContext({crypto:webcrypto, window: {addEventListener() {}}, PaperclipLedger: {walletUpdated() {},coinReview: () => ({fields:{},unchanged:()=>true,costs:()=>[]}),clearCoins() {}}, PaperclipReview: {ask: async () => true, cancel() {},
+  const context = vm.createContext({crypto:webcrypto, window: {location:{hostname:'127.0.0.1',protocol:'http:'},addEventListener() {}}, PaperclipLedger: {walletUpdated() {},coinReview: () => ({fields:{},unchanged:()=>true,costs:()=>[]}),clearCoins() {}}, PaperclipReview: {ask: async () => true, cancel() {},
     payment({route, amount, costs, references = [], notice}) {
       return this.ask([route,amount,...costs.map(parts=>parts.join(': ')),...references.flat(),notice].join('\n'));
     }}, PaperclipReceive: {show() {}, clear() {}}, document: {addEventListener() {}, querySelectorAll() { return []; }, getElementById: element, createElement: () => ({textContent:'',append() {}})}, confirm: () => true, URL, btoa, AbortController, setTimeout, clearTimeout, setInterval: () => {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -27,6 +27,7 @@ function fixture(network, lightningEnabled = true, empty = false) {
       calls.push({path, options});
       if (failPath && path.endsWith(failPath)) throw Error('Transport interrupted');
       const result = path.endsWith('/wallet') ? {fingerprint: empty ? null : 'test-fingerprint'}
+        : path.endsWith('/wallet/prepare-seed') ? {words:Array(12).fill('fixture').join(' ')}
         : path.endsWith('/wallet/creation-options') ? {version:1,methods:['system','dice'],words:[12,24],dice_derivation:'paperclip-dice-v1'}
         : path.endsWith('/wallet/identity') ? {network, exit_profile: 2, submission_journal:1, lightning_enabled: lightningEnabled, lightning_debit_limit: true}
         : path.endsWith('/fees/ark/send') ? {recipient_amount_sat: JSON.parse(options.body).amount_sat, recovery_reserve_sat: 6000, service_fee_sat: 0, total_debit_sat: JSON.parse(options.body).amount_sat + 6000, remaining_spendable_sat: 92000, input_count: 1, vtxos_spent: ['test-vtxo']}
@@ -149,19 +150,28 @@ for (const interrupted of [false, true]) {
   await f.trigger('create-wallet', 'onsubmit');
   assert(!f.calls.some(c => c.options.method === 'POST'));
   f.element('setup-ack').checked = true;
-  if (interrupted) f.fail('/wallet/create-with-entropy');
+  if (interrupted) f.fail('/wallet/create-verified');
   await f.trigger('create-wallet', 'onsubmit');
-  const creation = f.calls.filter(c => c.path.endsWith('/wallet/create-with-entropy'));
+  assert.equal(f.calls.filter(c => c.path.endsWith('/wallet/create-verified')).length, 0);
+  assert.equal(f.element('seed-backup').open, true);
+  await f.trigger('seed-cancel');
+  assert.equal(f.element('seed-backup').open, false);
+  // The browser tests cover the individual fields. Exercise the final request here.
+  vm.runInContext("verifySeedBackup = async phrase => phrase", f.context);
+  await f.trigger('create-wallet', 'onsubmit');
+  const creation = f.calls.filter(c => c.path.endsWith('/wallet/create-verified'));
   assert.equal(creation.length, 1);
-  assert.deepEqual(JSON.parse(creation[0].options.body), {
-    network: 'regtest', ark_server: 'http://asp:3535', force: false, seed_generation:{method:'system',words:12},
+  const verified = JSON.parse(creation[0].options.body);
+  assert.equal(verified.words, Array(12).fill('fixture').join(' '));
+  assert.deepEqual(verified.wallet, {
+    network: 'regtest', ark_server: 'http://asp:3535', force: false,
     chain_source: {bitcoind: {bitcoind: 'http://selected-knots:18443',
       bitcoind_auth: {'user-pass': {user: 'rpc-user', pass: 'test-password'}}}}
   });
   assert.equal(f.element('setup-password').value, '');
   if (interrupted) {
     await f.trigger('create-wallet', 'onsubmit');
-    assert.equal(f.calls.filter(c => c.path.endsWith('/wallet/create-with-entropy')).length, 1);
+    assert.equal(f.calls.filter(c => c.path.endsWith('/wallet/create-verified')).length, 1);
     await f.trigger('setup-lock');
     assert.equal(f.element('setup').hidden, true);
   }

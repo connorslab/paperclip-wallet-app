@@ -13,7 +13,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];
    if (installed) await page.clock.install();
    page.on('pageerror',e=>errors.push(e.message));
-   await page.route('http://wallet.test/**',async route=>{
+   await page.route('https://wallet.test/**',async route=>{
     const url=new URL(route.request().url());
     if(url.pathname.startsWith('/api/')) {
      assert.equal(route.request().method(),'GET','Setup inspection must not create a wallet or send payments');
@@ -31,7 +31,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     const file=path.join(__dirname,'../web',url.pathname==='/'?'index.html':url.pathname.slice(1));
     return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':file.endsWith('.svg')?'image/svg+xml':'image/jpeg'});
    });
-   await page.goto('http://wallet.test/');
+   await page.goto('https://wallet.test/');
    await page.locator('#token').fill('test-token');
    await page.getByRole('button',{name:'Unlock wallet',exact:true}).click();
    await page.locator('#setup').waitFor({state:'visible'});
