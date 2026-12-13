@@ -1,0 +1,96 @@
+name: Publish the tested Umbrel 0.10.6 images
+on:
+  push:
+    branches: [codex/publish-umbrel-beta-9]
+permissions:
+  contents: read
+  actions: read
+  packages: write
+env:
+  SOURCE_REV: e075211d671ea2aabf63b0eb288106e0e3c7b72c
+  STAGING: '49136591043'
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            archive: 5f211d99e90772457b8874ae55e67274364e4a9c16125e6bfe2cfc3cf6309dac
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            archive: 6955bc1d969866fccecb0c03853363a726a61f811220a8d4f039ac9a485399cc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Check the reviewed staging run and both image IDs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+          EXPECTED: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          base="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$base/runs/$STAGING" | jq -e '.conclusion=="success" and .head_sha==env.SOURCE_REV and .path==".github/workflows/beta-image.yml"'
+          id=$(gh api "$base/runs/$STAGING/artifacts" | jq -er '[.artifacts[] | select(.name==("umbrel-test-images-"+env.ARCH) and .expired==false and .digest==("sha256:"+env.EXPECTED))] | if length==1 then .[0].id else error("missing reviewed archive") end')
+          gh api "$base/artifacts/$id/zip" > tested.zip
+          echo "$EXPECTED  tested.zip" | sha256sum -c -
+          unzip -q tested.zip SHA256SUMS IMAGE-IDS wallet.docker.tar.zst jam.docker.tar.zst
+          sha256sum -c SHA256SUMS
+          for service in wallet jam; do
+            prefix=""
+            if [ "$service" = jam ]; then prefix=jam-; fi
+            ref="ghcr.io/$GITHUB_REPOSITORY:${prefix}build-$STAGING-$ARCH"
+            expected=$(awk -v s="$service" '$2==s{print $1}' IMAGE-IDS)
+            [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
+            zstd -dc "$service.docker.tar.zst" | docker load
+            test "$(docker image inspect "$ref" --format '{{.Id}}')" = "$expected"
+            test "$(docker image inspect "$ref" --format '{{.Architecture}}')" = "$ARCH"
+            test "$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$SOURCE_REV"
+            docker tag "$ref" "ghcr.io/$GITHUB_REPOSITORY:${prefix}build-$GITHUB_RUN_ID-$ARCH"
+          done
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push verified native images
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          for prefix in "" jam-; do docker push "ghcr.io/$GITHUB_REPOSITORY:${prefix}build-$GITHUB_RUN_ID-$ARCH"; done
+  manifest:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish immutable candidate and package sources
+        env:
+          IMAGE: ghcr.io/connorslab/paperclip-wallet-app
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          docker buildx imagetools create -t "$IMAGE:beta-$RUN_ID" "$IMAGE:build-$RUN_ID-amd64" "$IMAGE:build-$RUN_ID-arm64"
+          digest=$(docker buildx imagetools inspect "$IMAGE:beta-$RUN_ID" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          ref="$IMAGE:beta-$RUN_ID@$digest"
+          docker buildx imagetools create -t "$IMAGE:jam-beta-$RUN_ID" "$IMAGE:jam-build-$RUN_ID-amd64" "$IMAGE:jam-build-$RUN_ID-arm64"
+          jam_digest=$(docker buildx imagetools inspect "$IMAGE:jam-beta-$RUN_ID" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          jam_ref="$IMAGE:jam-beta-$RUN_ID@$jam_digest"
+          mkdir -p dist
+          printf '%s\n' "$jam_ref" > dist/jam-image.txt
+          printf '%s\n' "$ref" > dist/image.txt
+          python3 deployment/package.py umbrel --image "$ref" --jam-image "$jam_ref" --output dist/umbrel/paperclip-wallet
+          python3 deployment/package.py startos --image "$ref" --output dist/startos/paperclip-wallet
+          printf 'id: paperclip\nname: Paperclip Beta\n' > dist/umbrel/umbrel-app-store.yml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paperclip-beta-package-sources
+          path: dist
+          retention-days: 30
