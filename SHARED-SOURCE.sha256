@@ -4,7 +4,7 @@
 dc67029ad004effffa7d7b65b6cf3297d4dd5789955c66bdabeb6bf8083c006b  bark-common/src/lib.rs
 cbdb81914284f6d1af3999d9d2b46697582d3eeca0541fb2f2c3f3ddc1f40fd3  bark-common/src/secret.rs
 dc9c8b48fa334e7f3ab3ffec0dad51c9e8935e3e6247d15d7436abffdc38afff  bitcoin-ext/Cargo.toml
-cdee35fd02f6739fe9c8975c5a33aa4ecf3ad42ab891c670697fc55cc3ad5ae4  bitcoin-ext/src/bdk.rs
+10a41d4fd5e13202bca535e8d02625020f7263271fd1dc28f6322c5f385faf66  bitcoin-ext/src/bdk.rs
 98e192e63c1b2cffa87043c05d9e2e14d7ffba9b97051e591b22f91356141658  bitcoin-ext/src/bitcoin.rs
 425470ee43a9fe1d5724249490e4eb6b8b5ae34cb3e93a520f3b3ebd84cc509e  bitcoin-ext/src/cpfp.rs
 9e50ba93a646927696998410a57135a4595aa05cb04dd2634d8be5b364bd10ed  bitcoin-ext/src/fee.rs
