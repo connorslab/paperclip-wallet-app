@@ -1,0 +1,87 @@
+name: Check 0.2.1 desktop installers against previous signed releases
+on:
+  push:
+    branches: [codex/verify-desktop-beta-6]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - name: Fetch the previous public installer and pinned candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" = Windows ]];then
+            ext=windows-x64.exe
+            old=4309a0b1a215de0dc71f91e0b78afd00ec4e2ba22e61adbaedb2c6735307d577
+            new=25607cf86fdaefe83cef3be80faf8dd90891fb7197de83377a3cc5cc2381a879
+          else
+            ext=linux-amd64.deb
+            old=7cd209832975f7f17607d061d7ad96dd699980c3ab8f7a84fb41588aeea5f9bb
+            new=LINUX_DIGEST
+          fi
+          gh release download v0.10.0-beta.2 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.0-$ext"
+          gh release download v0.10.0-beta.6 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.1-$ext"
+          printf '%s  %s\n' "$old" "Paperclip-Wallet-0.2.0-$ext" "$new" "Paperclip-Wallet-0.2.1-$ext" | sha256sum -c -
+      - name: Verify publisher and test signed installation, upgrade, reinstall and removal
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $install = Join-Path $env:LOCALAPPDATA 'Programs\Paperclip Wallet'
+          $data = Join-Path $env:LOCALAPPDATA 'Paperclip'
+          if ((Test-Path $install) -or (Test-Path $data)) { throw 'Fresh runner required' }
+          New-Item -ItemType Directory -Path $data | Out-Null
+          $marker = Join-Path $data 'installer-test.txt'
+          $expected = [guid]::NewGuid().ToString()
+          Set-Content -LiteralPath $marker -Value $expected
+          function Run-CheckedInstaller([string] $exe) {
+            $proc = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw 'Installer failed' }
+            if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $expected) { throw 'User data changed' }
+          }
+          foreach ($version in '0.2.0','0.2.1','0.2.1') {
+            $exe = Join-Path $PWD "Paperclip-Wallet-$version-windows-x64.exe"
+            $signature = Get-AuthenticodeSignature -FilePath $exe
+            $leaf = $signature.SignerCertificate.GetCertHashString('SHA256')
+            if ($leaf -ne '50584a1e0f5445accb33b3742a7764475cff461daf65d33ad7635d397c866ca8') { throw 'Unexpected Windows signer' }
+            if (!$signature.TimeStamperCertificate -or $signature.Status -eq 'HashMismatch') { throw 'Invalid timestamp or corrupted EXE' }
+            Write-Output "$version publisher $leaf, default trust $($signature.Status), timestamp $($signature.TimeStamperCertificate.Subject)"
+            Run-CheckedInstaller $exe
+            foreach ($file in 'PaperclipLauncher.exe','paperclip-walletd.exe','PaperclipJars\PaperclipJars.exe','PaperclipTor\tor\tor.exe','runtime.json') {
+              if (!(Test-Path (Join-Path $install $file))) { throw "Missing $file" }
+            }
+            if ($version -eq '0.2.1') {
+              $bytes = [IO.File]::ReadAllBytes((Join-Path $install 'paperclip-walletd.exe'))
+              if (![Text.Encoding]::ASCII.GetString($bytes).Contains('desktop-node')) { throw 'Missing node endpoint' }
+            }
+          }
+          Run-CheckedInstaller (Join-Path $install 'unins000.exe')
+          if (Test-Path (Join-Path $install 'PaperclipLauncher.exe')) { throw 'Uninstall failed' }
+      - name: Test actual Linux upgrade and data preservation
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          test ! -e /usr/bin/paperclip-wallet
+          tmp=$(mktemp -d)
+          export XDG_DATA_HOME=$tmp
+          mkdir "$tmp/paperclip"
+          echo 'test marker' >"$tmp/paperclip/probe"
+          for v in 0.2.0 0.2.1;do
+            sudo dpkg -i "Paperclip-Wallet-$v-linux-amd64.deb"
+            test "$(dpkg-query -W -f='${Version}' paperclip-wallet)" = "$v"
+            paperclip-wallet --help
+            grep -qx 'test marker' "$tmp/paperclip/probe"
+          done
+          grep -aq desktop-node /usr/lib/paperclip-wallet/bin/paperclip-walletd
+          sudo dpkg -r paperclip-wallet
+          test ! -e /usr/bin/paperclip-wallet
+          grep -qx 'test marker' "$tmp/paperclip/probe"
