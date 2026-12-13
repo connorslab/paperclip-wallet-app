@@ -40,7 +40,11 @@ window.PaperclipFeeReplacement = {
         submitted = true; output.textContent = 'Submitting replacement…';
         const result = await mutate('onchain/replacement/commit', {replacement_txid: review.replacement_txid, new_fee_sat: review.new_fee_sat});
         if (!currentWallet(context)) return;
-        output.textContent = (result.state === 'submitted' ? 'Replacement submitted. Awaiting confirmation.' : 'Replacement saved. Broadcast is not confirmed; check status before another action.') + '\n' + review.replacement_txid;
+        const sent = result.state === 'submitted' && result.txid === review.replacement_txid;
+        transactionResult(sent?'sent':'unknown',sent?'Replacement submitted':'Broadcast not confirmed',
+          sent?'The new transaction replaces your previous payment. Wait for confirmation.':'Check Activity before another fee increase.',
+          review.replacement_txid,{route:paymentRoute('Fee increase'),sats:review.additional_fee_sat,txid:sent?review.replacement_txid:null});
+        output.textContent = (sent ? 'Replacement submitted. Awaiting confirmation.' : 'Replacement saved. Broadcast is not confirmed; check status before another action.') + '\n' + review.replacement_txid;
       } catch (error) {
         if (currentWallet(context)) output.textContent = (submitted ? 'Check payment status before another action. ' : '') + error.message;
       } finally {

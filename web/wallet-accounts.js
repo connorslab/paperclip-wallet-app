@@ -46,9 +46,11 @@
   }
   function clearWalletView() {
     PaperclipUSD.clear();
+    PaperclipReceipt.clear();
+    $('chain-sending').hidden=true; $('chain-send').inert=false;
     PaperclipLedger.clear();
     $('refresh-state').textContent='';
-    $('chain-immature').textContent=$('cold-immature').textContent=$('pending-balance').textContent=$('payment-balance').textContent='';
+    $('chain-immature').textContent=$('cold-immature').textContent=$('pending-balance').textContent=$('ark-payment-balance').textContent=$('payment-balance').textContent='';
     $('chain-unit').hidden=$('ark-unit').hidden=true;
     $('chain-meta').hidden=true;
     $('ark-balance').textContent=$('chain-balance').textContent='Loading…';
@@ -376,11 +378,22 @@
     if(!pending||!signed)throw new Error('Scan and verify the signature first.');
     if(!await PaperclipReview.ask('Broadcast from '+selected.label+'?\n\n'+$('signing-review').textContent+'\n\nTransaction: '+signed.txid))return;
     // Disable a second submission even if the reply is lost. The server journals before relay.
+    const reviewed=pending;
     const ticket=generation,txid=signed.txid,request_id=pending.request_id,boarding=pending.kind==='ark_board',approval={account:selected.id,request_id,amount_sat:pending.amount_sat,total_sat:pending.total_sat};signed=null;controls();
     let result;
     try{result=boarding?await mutate('hardware/board/commit',approval):await call('broadcast',{request_id,txid});}
     catch(error){if(ticket!==generation)throw error;clearSigning();PaperclipNavigation.show('overview');$('cold-relay').textContent='Broadcast result is uncertain. Refresh and check transaction '+txid+' before another payment.';throw error;}
-    clearSigning();PaperclipNavigation.show('overview');$('cold-relay').textContent=boarding?'Ark boarding is pending. Open the receiving Ark wallet below to check confirmation and registration. Funding transaction: '+txid:result.state==='submitted'?'Transaction submitted. Waiting for confirmation.':'Broadcast result is uncertain. Check transaction '+txid+' before another payment.';
+    if(ticket!==generation || !token) return;
+    clearSigning();PaperclipNavigation.show('overview');
+    const submitted=result.txid===txid && result.state===(boarding?'pending':'submitted');
+    if (submitted || boarding) {
+      transactionResult(submitted ? (boarding?'pending':'sent') : 'unknown',
+        submitted ? (boarding?'Boarding submitted':'Transaction submitted') : 'Broadcast not confirmed',
+        submitted ? 'Waiting for confirmation on the XBT network.' : 'Check the funding transaction before another payment.',
+        txid,{route:paymentRoute(boarding?'QR signer \u2192 Ark':'QR signer'),sats:reviewed.amount_sat,
+          fee:reviewed.fee_sat,total:reviewed.total_sat,recipient:reviewed.destination,txid:submitted?txid:null});
+    }
+    $('cold-relay').textContent=submitted && boarding?'Ark boarding is pending. Open the receiving Ark wallet below to check confirmation and registration. Funding transaction: '+txid:submitted?'Transaction submitted. Waiting for confirmation.':'Broadcast result is uncertain. Check transaction '+txid+' before another payment.';
   });
   window.addEventListener('paperclip:view',event=>{stopCamera();if(event.detail==='wallets'&&token)void work('wallet-account-status',load);});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera();});

@@ -64,6 +64,8 @@ async function updateBalances(sessionToken) {
   const hasChainBalance = Number.isSafeInteger(chain?.confirmed_sat) && chain.confirmed_sat >= 0;
   $('ark-balance').textContent = hasArkBalance ? balance.spendable_sat.toLocaleString() : 'Unavailable';
   $('chain-balance').textContent = hasChainBalance ? chain.confirmed_sat.toLocaleString() : 'Unavailable';
+  $('ark-payment-balance').textContent = hasArkBalance ? satText(balance.spendable_sat) : 'Unavailable';
+  globalThis.PaperclipUSD?.set($('ark-payment-balance').parentElement,hasArkBalance ? balance.spendable_sat : null);
   $('payment-balance').textContent = hasChainBalance ? chain.confirmed_sat.toLocaleString() + ' sats' : 'Unavailable';
   globalThis.PaperclipUSD?.set($('chain-balance').parentElement,hasChainBalance ? chain.confirmed_sat : null);
   globalThis.PaperclipUSD?.set($('ark-balance').parentElement,hasArkBalance ? balance.spendable_sat : null);
@@ -364,7 +366,7 @@ $('send').addEventListener('submit', event => { event.preventDefault(); run(even
   const result = await mutate('wallet/send', {destination, amount_sat: amount, max_total_sat: quote.total_debit_sat});
   if(!currentWallet(context))return;
   $('destination').value = ''; $('amount').value = ''; $('ark-max').checked=false;$('ark-max').onchange(); globalThis.PaperclipUSD?.drafts();
-  if (result?.state === 'successful') transactionResult('success', 'Transfer completed', 'Your Ark transfer is recorded as successful.');
+  if (result?.state === 'successful') transactionResult('success', 'Transfer completed', 'Your Ark transfer is recorded as successful.', '', {route:paymentRoute('Ark'),sats:amount,total:quote.total_debit_sat,home:true});
   else transactionResult(result?.state === 'failed' || result?.state === 'canceled' ? 'failed' : 'pending', 'Check transfer status', 'The wallet recorded your request. Open Activity for its current outcome.', String(result?.movement_id ?? ''));
   void update().catch(() => {});
 }); });
@@ -468,7 +470,8 @@ async function syncSubmissions(check = false) {
     const title = recovered.state === 'rejected' ? 'Request was not submitted' : detail === 'successful' ? 'Transfer completed' : 'Submission found';
     transactionResult(detail === 'successful' ? 'success' : recovered.state === 'rejected' ? 'failed' : 'pending', title,
       recovered.state === 'rejected' ? 'Review again when ready.' : 'The original wallet record was recovered. Check Activity or payment status for settlement.',
-      recovered.payment_hash || recovered.txid || String(recovered.result?.movement_id ?? ''));
+      recovered.payment_hash || recovered.result?.txid || recovered.txid || String(recovered.result?.movement_id ?? ''),
+      {txid:['submitted','pending','recorded'].includes(detail) && !recovered.payment_hash && chainOperations.has(recovered.operation) ? recovered.result?.txid : null});
     if (recovered.state !== 'rejected') await acknowledgeSubmission(recovered.id);
     if (!currentWallet(context) || !token) return;
   }
@@ -477,6 +480,9 @@ async function syncSubmissions(check = false) {
   if (!unresolved) sessionWrite(submissionKey(), null);
   if (check) status(unresolved ? 'Still awaiting a confirmed result. Check again later; no payment was resent.' : 'Saved results checked. No payment was resent.');
 }
+
+const chainOperations = new Set(['onchain/send/commit','onchain/replacement/commit','hardware/board/commit','boards/commit','withdrawals/commit','exits/claim/all']);
+const dedicatedReceipts = new Set([...chainOperations,'wallet/send','lightning/pay']);
 
 // A retry uses the original receipt for observation; it never repeats a send.
 async function mutate(path, body) {
@@ -491,6 +497,8 @@ async function mutate(path, body) {
     sessionWrite(submissionKey(), id);
   }
   submissionWarning(true);
+  // The reload guard is already persisted, but there is no failure to recover yet.
+  $('submission-warning').hidden = true;
   let result;
   try {
     result = await api(journal ? 'submissions' : path, journal ? {id, operation:path, body} : body);
@@ -498,7 +506,7 @@ async function mutate(path, body) {
     if (journal) {
       if (result?.id !== id || result.operation !== path || !['received','rejected'].includes(result.state)) throw new Error('The wallet has not confirmed this submission. Check saved status.');
       if (result.state === 'received') {
-        transactionResult('pending', 'Submission recorded', 'Check Activity or payment status for the final outcome.', result.txid || result.payment_hash || String(result.result?.movement_id ?? ''));
+        if (!dedicatedReceipts.has(path)) transactionResult('pending', 'Submission recorded', 'Check Activity or payment status for the final outcome.', result.txid || result.payment_hash || String(result.result?.movement_id ?? ''));
         await acknowledgeSubmission(id);
       }
       if (!currentWallet(context) || !token) throw new Error('Wallet changed while receiving the result. Check saved status after signing in again.');
@@ -507,27 +515,37 @@ async function mutate(path, body) {
       result = result.result;
     }
   } catch (error) {
-    if (currentWallet(context) && token) transactionResult(error.notSubmitted ? 'failed' : 'unknown', error.notSubmitted ? 'Request was not submitted' : 'Result not confirmed',
-      error.notSubmitted ? error.message : 'Check saved status before trying again. The original request will not be sent again.');
+    if (currentWallet(context) && token) {
+      $('submission-warning').hidden = !uncertainMutation;
+      transactionResult(error.notSubmitted ? 'failed' : 'unknown', error.notSubmitted ? 'Request was not submitted' : 'Result not confirmed',
+        error.notSubmitted ? error.message : 'Check saved status before trying again. The original request will not be sent again.');
+    }
     throw error;
   }
   submissionWarning(false);
   return result;
 }
 
-function transactionResult(kind, title, detail, reference = '') {
+function transactionResult(kind, title, detail, reference = '', options) {
   if (!token || $('wallet').hidden) return;
   $('transaction-result').dataset.kind = kind;
   $('transaction-result-title').textContent = title;
   $('transaction-result-detail').textContent = detail;
   $('transaction-result-reference').textContent = reference;
   $('transaction-result-reference').hidden = !reference;
-  $('transaction-result').showModal();
-  $('transaction-result-done').focus();
+  globalThis.PaperclipReceipt?.render(kind,reference,options);
+  if (!$('transaction-result').open) $('transaction-result').showModal();
+  $('transaction-result-done').focus({preventScroll:true});
+  $('transaction-result').scrollTop = 0;
 }
-$('transaction-result-done').onclick = () => $('transaction-result').close();
+$('transaction-result-done').onclick = () => {
+  const home = $('transaction-result').dataset.home === 'true';
+  $('transaction-result').close();
+  if (home) PaperclipNavigation.show('overview');
+};
 $('transaction-result-activity').onclick = () => {
-  $('transaction-result').close(); PaperclipNavigation.show('activity'); $('history-load').click();
+  $('transaction-result').close(); PaperclipNavigation.show('activity');
+  $(globalThis.PaperclipAccounts?.selectedId ? 'cold-history-refresh' : 'history-load').click();
 };
 
 function satText(value) { return value.toLocaleString() + ' sats'; }
@@ -559,14 +577,30 @@ $('chain-send').onsubmit = event => { event.preventDefault(); run(event.submitte
     references:[['Recipient address', destination]], notice:'Check the entire address before confirming.'
   })) return;
   if (!unchanged()) throw new Error('Payment changed. Review again.');
-  const result = await mutate('onchain/send/commit', {request_id: quote.request_id, total_sat: quote.total_sat});
+  $('chain-send').inert = true;
+  $('chain-sending').hidden = false;
+  let result;
+  try {
+    result = await mutate('onchain/send/commit', {request_id:quote.request_id,total_sat:quote.total_sat});
+  } finally {
+    if (currentWallet(context)) {
+      $('chain-send').inert = false;
+      $('chain-sending').hidden = true;
+    }
+  }
   if (!currentWallet(context)) return;
-  $('chain-result').textContent = result.txid;
+  const matches = typeof result?.txid === 'string' && result.txid === quote.request_id;
+  $('chain-result').textContent = matches ? result.txid : '';
   $('chain-destination').value = ''; $('chain-amount').value = ''; globalThis.PaperclipUSD?.drafts();
   $('chain-max').checked=false;$('chain-max').onchange();
-  const submitted = result.state === 'submitted';
-  transactionResult('pending', submitted ? 'Transaction submitted' : 'Broadcast not confirmed', submitted ? 'Waiting for confirmation on the XBT network. Do not send it again.' : 'The signed transaction is saved. Check its status before another action.', result.txid);
-  status(submitted ? 'Transaction submitted. Wait for confirmation; do not send again.' : 'Signed payment saved. Check broadcast status; do not send again.');
+  const submitted = matches && result.state === 'submitted';
+  transactionResult(submitted ? 'sent' : 'unknown', submitted ? 'Transaction submitted' : 'Broadcast not confirmed',
+    submitted ? 'Waiting for the first confirmation. You can track this payment in Activity.' :
+      'Check your wallet activity before trying again. Do not send a second payment.',
+    matches ? result.txid : '', {route:paymentRoute('On-chain'),sats:amount,fee:quote.fee_sat,total:quote.total_sat,
+      recipient:destination,txid:submitted ? result.txid : null,home:submitted});
+  status(submitted ? 'Transaction submitted. Waiting for confirmation.' : 'Check broadcast status before sending again.');
+  if (submitted) void update();
 }); };
 $('ln-pay').onsubmit = event => { event.preventDefault(); run(event.submitter, async () => {
   if (!lightningEnabled) throw new Error('Lightning is not enabled in this wallet recovery profile.');
@@ -589,7 +623,7 @@ $('ln-pay').onsubmit = event => { event.preventDefault(); run(event.submitter, a
   if (!unchanged() || !token || token !== paymentSession || $('wallet').hidden) return;
   $('ln-result').textContent = JSON.stringify(result, null, 2);
   paymentSummary('Submitted', 'Payment submitted once. Check Sent status before trying again.');
-  transactionResult('pending', 'Payment submitted', 'Check Sent status to confirm whether the Lightning payment succeeded. Do not send it again.', result.payment_hash);
+  transactionResult('pending', 'Payment submitted', 'Check Sent status to confirm whether the Lightning payment succeeded. Do not send it again.', result.payment_hash,{route:paymentRoute('Ark Lightning'),sats:quote.net_amount_sat,label:'Payment hash'});
   if (result.payment_hash) { $('ln-identifier').value = result.payment_hash; $('ln-direction').value = 'sends'; }
   $('ln-destination').value = ''; $('ln-amount').value = ''; globalThis.PaperclipUSD?.drafts();
   status('Payment submitted. Check its status before making another payment.');
@@ -640,7 +674,7 @@ $('ln-check').onsubmit = event => { event.preventDefault(); run(event.submitter,
   const state = typeof result.state === 'string' ? result.state : 'See details';
   const descriptions = {paid: 'Payment completed.', settled: 'Payment received.', 'start': 'Preparing payment.', 'htlc-received': 'Preparing the Lightning payment.', 'payment-initiated': 'Payment is in progress. Do not send it again.', 'revocable-htlcs': 'Payment did not complete. Recovering the reserved funds.', 'revocation-stuck': 'Payment recovery needs attention. Check recovery status before retrying.', 'awaiting-reimbursement': 'Waiting for the payment refund.', 'awaiting-payment': 'Waiting for someone to pay this invoice.', 'htlcs-ready': 'Receiving payment.', 'preimage-revealed': 'Finishing payment settlement.', delivering: 'Delivering the received funds.', pending: 'Payment is still in progress. Do not send it again.', succeeded: 'Your wallet reports this payment completed.', completed: 'Your wallet reports this payment completed.', failed: 'Payment failed. Check any refund or recovery status before retrying.', expired: 'The invoice expired. Check activity for a payment or refund before creating another.', unknown: 'The payment outcome is not confirmed. Check activity and the recipient before retrying.'};
   paymentSummary(state, descriptions[state] || 'Status from your wallet. Check the technical details before retrying; an unfamiliar status does not mean payment failed.');
-  if (['paid', 'settled', 'succeeded', 'completed'].includes(state)) transactionResult('success', 'Transaction succeeded', 'Your wallet confirms this Lightning payment completed.', result.payment_hash || '');
+  if (['paid', 'settled', 'succeeded', 'completed'].includes(state)) transactionResult('success', 'Transaction succeeded', 'Your wallet confirms this Lightning payment completed.', result.payment_hash || '', {route:paymentRoute('Ark Lightning'),label:'Payment hash'});
   else if (state === 'failed') transactionResult('failed', 'Transaction failed', 'Your wallet reports a failed payment. Check refund or recovery status before trying again.', result.payment_hash || '');
   else transactionResult(state === 'unknown' ? 'unknown' : 'pending', state === 'unknown' ? 'Result not confirmed' : 'Payment not complete', descriptions[state] || 'Check payment status again before trying another payment.');
   status('Payment status updated.');
@@ -662,6 +696,8 @@ const lockSession = $('lock').onclick;
 $('lock').onclick = () => {
   lockSession();
   $('transaction-result').close();
+  $('chain-sending').hidden = true; $('chain-send').inert = false;
+  globalThis.PaperclipReceipt?.clear();
   $('transaction-result-reference').textContent = ''; $('transaction-result-detail').textContent = '';
   $('wallet-readiness').hidden = true;
   $('ark-estimate').hidden = true; $('ark-estimate-values').textContent = '';
@@ -703,7 +739,8 @@ $('board').onsubmit = event => { event.preventDefault(); run(event.submitter, as
   if (!unchanged()) throw new Error('Wallet or boarding amount changed. Review again.');
   const result = await mutate('boards/commit', {request_id: quote.request_id, amount_sat: amount, total_sat: quote.total_sat});
   if (!currentWallet(context)) return;
-  transactionResult('pending', 'Boarding submitted', 'Waiting for funding confirmations. Do not submit another board for this transfer.', result.txid || '');
+  transactionResult('pending', 'Boarding submitted', 'Waiting for funding confirmations. Do not submit another board for this transfer.', result.txid || '',
+    {route:'On-chain \u2192 Ark',sats:amount,fee:quote.network_fee_sat,total:quote.total_sat,txid:result.state==='pending' ? result.txid : null});
   await update(); status('Boarding submitted. Wait for confirmations; do not submit again.');
 }); };
 $('withdraw').onclick = event => run(event.target, async () => {
@@ -721,7 +758,8 @@ $('withdraw').onclick = event => run(event.target, async () => {
   if (!unchanged()) throw new Error('Wallet changed. Review the withdrawal again.');
   const result = await mutate('withdrawals/commit', {request_id:quote.request_id, net_sat:quote.net_sat, total_sat:quote.total_sat});
   if (!unchanged()) return;
-  transactionResult('pending', 'Withdrawal submitted', 'Waiting for on-chain confirmation. Check Activity before trying again.', result.txid || '');
+  transactionResult('pending', 'Withdrawal submitted', 'Waiting for on-chain confirmation. Check Activity before trying again.', result.txid || '',
+    {route:'Ark \u2192 On-chain',sats:quote.net_sat,total:quote.total_sat,txid:result.state==='submitted' ? result.txid : null});
   await update(); status('Withdrawal submitted. Waiting for on-chain confirmation.');
 });
 $('exit-start').onclick = event => run(event.target, async () => {
@@ -734,7 +772,11 @@ $('exit-progress').onclick = event => run(event.target, async () => {
 $('exit-claim').onclick = event => run(event.target, async () => {
   if (!await PaperclipReview.ask('Claim all matured exits to your on-chain wallet? Miner fees apply.')) return;
   const address = await api('onchain/addresses/next', {});
-  await mutate('exits/claim/all', {destination: address.address}); await update(); status('Claim submitted. Wait for confirmation.');
+  const context=walletContext();
+  const result = await mutate('exits/claim/all', {destination: address.address});
+  if (!currentWallet(context)) return;
+  transactionResult('pending','Claim submitted','Waiting for on-chain confirmation.',result?.txid || '',{route:'Ark recovery',txid:result?.txid});
+  await update(); status('Claim submitted. Wait for confirmation.');
 });
 
 function paymentSummary(title, detail, source = '') {

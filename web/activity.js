@@ -48,6 +48,7 @@ const PaperclipActivity = (() => {
     facts.append(element('dt',row.kind==='onchain'?'Transaction fee':'Ark fee'),element('dd',row.fee!==null&&row.fee>=0?row.fee.toLocaleString()+' sats':'Unavailable'));
     if(row.reference){facts.append(element('dt',row.kind==='onchain'?'Transaction ID':'Movement ID'),element('dd',row.reference,'activity-reference'));}
     details.append(facts);
+    if (row.kind==='onchain') globalThis.PaperclipReceipt?.transactionActions(details,row.reference);
     if(row.kind==='onchain'&&!row.qr&&row.state==='pending'&&row.change<0&&/^[0-9a-f]{64}$/.test(row.reference)&&globalThis.PaperclipFeeReplacement) details.append(PaperclipFeeReplacement.control(row.reference));
     if(row.kind==='onchain')details.append(element('p','The balance change includes the wallet\u2019s debit and any fee it paid. The transaction fee is the total network fee, not an extra debit.','hint'));
     const technical=element('details','');technical.append(element('summary','Technical record'),element('pre',JSON.stringify(row.raw,null,2)));details.append(technical);

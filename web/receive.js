@@ -37,7 +37,7 @@
     input.value = payload;
     input.className = 'receive-copy-buffer';
     input.readOnly = true;
-    document.body.append(input);
+    (document.activeElement?.closest('dialog[open]') || document.body).append(input);
     const focused = document.activeElement;
     try {
       input.select();

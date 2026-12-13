@@ -25,17 +25,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .activity-state{display:inline-block;padding:4px 9px;border:1px solid var(--stroke);border-radius:999px;font-size:12px;color:#d4dfed}.activity-row details{grid-column:1/-1}.activity-row pre{white-space:pre-wrap;overflow-wrap:anywhere}.connection-list{border-block:1px solid var(--stroke);margin:20px 0;padding:8px 0}
 
 .connection-notice { padding: 1rem 1.25rem; border-left: 3px solid #ff783e; border-radius: .75rem; background: #263447; }
-.transaction-result { width: min(30rem, calc(100vw - 3rem)); padding: 2rem; border: 1px solid #40516a; border-radius: 1.5rem; background: #172437; color: #f5f7fb; text-align: center; }
-.transaction-result::backdrop { background: #07111fcc; }
-.transaction-result output { display: block; overflow-wrap: anywhere; margin: 1rem 0; font-size: .85rem; }
-.transaction-result output[hidden] { display: none; }
-.result-mark { margin: 0 auto 1.25rem; width: 4rem; height: 4rem; border-radius: 50%; background: #30455c; display: grid; place-items: center; font-size: 2rem; }
-.result-mark::after { content: '…'; }
-[data-kind="success"] .result-mark { background: #14573e; }
-[data-kind="success"] .result-mark::after { content: '✓'; }
-[data-kind="failed"] .result-mark { background: #7a2833; }
-[data-kind="failed"] .result-mark::after { content: '×'; }
-[data-kind="unknown"] .result-mark::after { content: '?'; }
 
 /* The same navy cards, orange actions and roomy hierarchy as the mobile wallet. */
 :root{--surface:#1b2c42;--stroke:#ffffff16;--muted:#a8b8ce;color-scheme:dark}
@@ -237,8 +226,6 @@ input:focus-visible,select:focus-visible,textarea:focus-visible {box-shadow:0 0 
 .wallet-content summary {line-height:1.5;cursor:pointer}
 .wallet-content details[open] > summary {margin-bottom:12px}
 .actions {align-items:center}
-.transaction-result h2 {margin-block:12px 20px}
-.transaction-result p {line-height:1.65;color:var(--muted)}
 .transaction-result[open] .result-mark {animation:wallet-status-in .28s cubic-bezier(.2,.8,.3,1) both}
 @keyframes wallet-status-in {from {transform:scale(.84)}to {transform:scale(1)}}
 @media(max-width:640px) {
@@ -810,11 +797,7 @@ dialog::backdrop {background:#060c16b8;backdrop-filter:blur(5px)}
   }
   #wallet[data-page=onchain] .wallet-content>[data-screen=onchain] {margin:0;width:100%;min-width:0;align-self:stretch}
   #wallet[data-page=onchain] .chain-tools {grid-column:1/-1}
-  #chain-send,#send {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);column-gap:18px;align-items:center}
-  #chain-send>*:not(label,.scan-field),#send>*:not(label,.scan-field) {grid-column:1/-1;justify-self:start}
-  #chain-send label,#send label {min-width:0}
-  #chain-send .compact-check,#send .compact-check {grid-column:2;grid-row:3;justify-self:end}
-  #chain-send>button[type=submit],#chain-send>button:not([type]),#send>button:not([type]) {grid-column:1;grid-row:3}
+
 }
 @media(max-width:640px) {
   .payment-banner {padding:14px}
@@ -929,4 +912,138 @@ dialog::backdrop {background:#060c16b8;backdrop-filter:blur(5px)}
 #jam-jars .usd-estimate:not([hidden]) {font-size:12px}
 @media(max-width:640px) {
   .balance-card .balance-value .usd-estimate:not([hidden]) {font-size:14px}
+}
+
+/* Payment receipts share the same measure and actions as the review sheet. */
+#transaction-result {
+  --accent:#ffbf74; --tint:#ed9e411a;
+  width:min(470px,calc(100vw - 24px));max-height:94dvh;padding:22px;
+  color:var(--text);text-align:center;overscroll-behavior:contain;
+  box-shadow:0 20px 80px #0007;
+}
+#transaction-result::backdrop {background:#060c16cf;backdrop-filter:blur(7px)}
+#transaction-result[data-kind=sent],#transaction-result[data-kind=success] {--accent:#85eaca;--tint:#47e4aa18}
+#transaction-result[data-kind=failed] {--accent:#ff9b92;--tint:#f881721a}
+#transaction-result[data-kind=pending] {--accent:#9fc6ff;--tint:#73aeff1c}
+.receipt-hero {
+  display:grid;justify-items:center;gap:6px;padding:21px 12px 18px;
+  background:radial-gradient(ellipse at top,var(--tint),transparent 85%),#101c2a;
+  border:1px solid var(--stroke);border-radius:17px;
+}
+.result-mark {
+  width:58px;height:58px;display:grid;place-items:center;color:var(--accent);
+  background:var(--tint);border:1px solid currentColor;border-radius:50%;
+  box-shadow:0 0 0 6px var(--tint),0 0 28px var(--tint);margin-bottom:11px;
+}
+.result-mark path {display:none}
+[data-kind=success] .mark-success,[data-kind=sent] .mark-sent,[data-kind=pending] .mark-pending,
+[data-kind=unknown] .mark-unknown,[data-kind=failed] .mark-failed {display:block}
+#receipt-route {font-size:12px;font-weight:600;color:var(--accent);line-height:1.4}
+#transaction-result-title {margin:0;font-size:21px;letter-spacing:-.025em;line-height:1.25}
+#receipt-value strong {font-size:clamp(24px,4vw,33px);letter-spacing:-.04em;line-height:1.35;font-variant-numeric:tabular-nums}
+#receipt-value .usd-estimate:not([hidden]) {font-size:15px}
+#transaction-result-detail {font-size:14px;color:#c5d2e4;line-height:1.5;margin:15px auto;max-width:41ch}
+#receipt-facts {margin:14px 0;text-align:left;font-size:14px;display:grid;gap:8px}
+#receipt-facts>div {display:flex;gap:16px;justify-content:space-between;align-items:baseline}
+#receipt-facts dt {color:var(--muted);flex:none}
+#receipt-facts dd {min-width:0;margin:0;font-weight:550;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere;unicode-bidi:isolate}
+#receipt-facts>div:has(dd[data-address]) {display:grid;gap:4px;border-bottom:1px solid var(--stroke);padding-bottom:12px;margin-bottom:3px}
+#receipt-facts dd[data-address] {text-align:left;font:13px/1.45 ui-monospace,monospace;user-select:all}
+#receipt-reference {text-align:left;border-radius:14px;border:1px solid var(--stroke);background:#0e1826;padding:14px}
+#receipt-reference-label {color:var(--muted);font-size:13px;font-weight:550}
+#transaction-result-reference,#jam-send-receipt code {
+  background:none;border:0;padding:0;border-radius:0;
+  font:13px/1.55 ui-monospace,monospace;display:block;user-select:all;overflow-wrap:anywhere;
+  color:#e6edf9;margin-top:6px;word-break:break-all;
+}
+.transaction-actions {display:flex;align-items:center;gap:6px 12px;justify-content:space-between;flex-wrap:wrap;margin-top:10px}
+.transaction-actions button.secondary,.transaction-actions a {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;font-size:13px;font-weight:600}
+.transaction-actions button.secondary {padding:6px 14px;border-radius:10px;background:#203047;color:#d8e4f5}
+.transaction-actions a {color:var(--focus);text-underline-offset:4px;text-decoration:none}
+.transaction-actions a:hover {text-decoration:underline}
+.transaction-actions a:focus-visible {outline:2px solid currentColor;outline-offset:2px;border-radius:6px}
+.transaction-actions a span {font-size:18px}
+#transaction-result .review-actions {padding:0;border:0;margin-top:18px}
+#transaction-result .review-actions button {min-width:0;padding-inline:10px}
+#jam-send-receipt:not(:empty) {border-radius:14px;padding:16px;background:#0e1826;text-align:left}
+#jam-send-receipt strong {font-size:24px}
+#chain-sending:not([hidden]) {display:flex;align-items:center;gap:10px;margin:16px 0 0;color:var(--focus)}
+#chain-sending::before {content:"";width:14px;height:14px;border:2px solid #ff946052;border-top-color:currentColor;border-radius:50%}
+#receipt-value:empty,#receipt-facts:empty {display:none}
+@media(prefers-reduced-motion:no-preference) {
+  #chain-sending::before {animation:receipt-spin .8s linear infinite}
+  .transaction-result[open] .result-mark path {stroke-dasharray:96;animation:receipt-stroke .65s ease-out both}
+}
+@keyframes receipt-stroke {from{stroke-dashoffset:96}to{stroke-dashoffset:0}}
+@keyframes receipt-spin {to{transform:rotate(360deg)}}
+@media(max-width:480px) {
+  #transaction-result {padding:14px}
+  .receipt-hero {padding:15px 10px 12px}
+  .result-mark {height:48px;width:48px;margin-bottom:8px}
+  #transaction-result-title {font-size:19px}
+  #receipt-reference {padding:12px}
+  #transaction-result-reference {font-size:12px}
+  #transaction-result-detail {margin:12px auto}
+  #receipt-facts>div {gap:10px}
+  .transaction-actions {gap:4px 8px}
+  .transaction-actions button.secondary {padding-inline:9px}
+}
+
+/* Keep the amount, its conversion and the max option together on every width. */
+.send-compose {display:grid;gap:16px;align-items:start;grid-template-columns:minmax(0,1fr)}
+.send-compose>div {min-width:0}
+.send-compose>button {width:100%;grid-column:1/-1}
+.send-compose .compose-recipient {display:flex;flex-direction:column}
+.send-compose .scan-field {order:-1;margin-bottom:8px}
+.send-compose .compose-amount>label:first-child {display:block}
+.send-compose .compose-amount .usd-estimate:not([hidden]) {float:right;margin:0 0 3px 4px;font-size:14px}
+#chain-send #chain-amount,#send #amount {
+  clear:both;font-weight:600;font-size:21px;letter-spacing:-.02em;
+  line-height:1.25;min-height:54px;margin:8px 0;appearance:textfield;font-variant-numeric:tabular-nums;
+}
+.send-compose input[type=number]::-webkit-inner-spin-button {appearance:none}
+.send-compose .compose-amount:has(:checked) input:disabled {color:transparent}
+.send-compose .compose-amount:has(:checked)>label:first-child {position:relative}
+.send-compose .compose-amount:has(:checked)>label:first-child::after {
+  content:"Calculated at review";display:flex;align-items:center;
+  position:absolute;left:15px;bottom:0;height:54px;color:var(--muted);font-size:15px;
+}
+.send-compose .scan-field input {min-height:54px}
+#chain-send .compact-check,#send .compact-check {
+  cursor:pointer;min-height:44px;gap:7px;flex-wrap:wrap;margin:0;font-weight:600;
+}
+.send-compose .compact-check input {width:18px;height:18px;accent-color:var(--orange)}
+.send-compose .compact-check span {font-size:13px;font-weight:450;color:var(--muted)}
+#chain-send .own-wallet-transfer {margin:0}
+#chain-send .own-wallet-transfer .secondary {color:var(--focus);background:none;border:0;padding:0;min-height:44px}
+#chain-send .own-wallet-transfer p:empty {display:none}
+#chain-send+.hint,.chain-payment:has(#chain-send)>.hint {text-align:center}
+#chain-send:has(+ #chain-sending:not([hidden]))>button {display:none}
+#chain-sending:not([hidden]) {justify-content:center;min-height:46px}
+@media(min-width:1100px) {
+  .send-compose {grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);gap:16px 24px}
+  .send-compose .compose-recipient .own-wallet-transfer {text-align:right}
+  #chain-send .own-wallet-transfer p {text-align:left}
+}
+@media(max-width:640px) {
+  .send-compose {gap:10px}
+  .send-compose .compose-amount .usd-estimate:not([hidden]) {float:none;margin-left:8px;font-size:13px}
+}
+
+.send-compose .compose-amount:has(:checked) input:disabled::placeholder {color:transparent}
+#chain-send[inert] {opacity:.72}
+#chain-sending:not([hidden])~.hint {display:none}
+@media(max-width:640px) {
+  .send-heading {display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0 0 12px}
+  .chain-payment .send-heading [data-back] {margin:0;font-size:13px}
+  .send-heading .payment-banner {min-width:0;padding:9px 12px;margin:0}
+  .send-heading .payment-banner>div:first-child {display:none}
+  .send-heading .payment-source {
+    display:grid;max-width:100%;width:auto;gap:2px;text-align:right;
+  }
+  .send-heading .payment-source .usd-estimate {margin:0;font-size:12px}
+  .send-heading .payment-banner::before {display:none}
+  .send-compose .scan-field {margin:0}
+  #chain-send .compact-check {min-height:40px}
+  #chain-send #chain-amount {margin-bottom:2px}
 }

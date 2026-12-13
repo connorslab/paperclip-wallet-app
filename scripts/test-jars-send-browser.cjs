@@ -19,7 +19,7 @@ for(const item of inventories) {
 (async()=>{
  const browser=await chromium.launch({headless:true,...(process.env.BROWSER_CHANNEL?{channel:process.env.BROWSER_CHANNEL}:{})});
  try {
-  for(const width of [390,1280]) for (const mode of ["direct","coinjoin","bond","withdrawal"]) {
+  for(const width of [390,1280]) for (const mode of ["direct","coinjoin","bond","withdrawal","submitted"]) {
    const coinjoin=mode==="coinjoin",bond=mode==="bond",withdrawal=mode==="withdrawal";
    const page=await browser.newPage({viewport:{width,height:1000}}), actions=[],errors=[];
    page.on('pageerror',e=>errors.push(e.message));let saved=null, badQuote=false;
@@ -55,7 +55,8 @@ for(const item of inventories) {
         if(badQuote)saved.quote.destination='bcrt1qdifferentrecipient';value=saved;
        } else if(body.operation==='commit_payment') {
         assert.equal(body.payment_id,saved.id);assert.equal(body.approval,saved.approval);assert.equal(body.wallet_identity,saved.quote.wallet_identity);
-        saved.state='unknown';return route.fulfill({status:504,json:{message:'Synthetic lost commit'}});
+        if(mode==='submitted'){ saved.state='submitted';value=saved; }
+        else { saved.state='unknown';return route.fulfill({status:504,json:{message:'Synthetic lost commit'}}); }
        } else if(body.operation==='payments')value={payments:saved?[saved]:[]};
        else throw Error('Unexpected request '+body.operation);
       }
@@ -93,16 +94,23 @@ for(const item of inventories) {
    assert.match(await page.locator('#jam-send-costs').textContent(),withdrawal?/Bond withdrawal.*Bond unlock date/:bond?/Bond funding.*Bond unlock date.*2099-12/:coinjoin?/Maker fees.*100 sats.*Your mining fee.*100 sats/:/Direct · no CoinJoin/);
    assert.equal(await page.locator('#jam-send-destination').textContent(),bond?'Selected coins: '+'2'.repeat(64)+':1':'bcrt1qsyntheticrecipient');
    if(process.env.SCREENSHOT_DIR){fs.mkdirSync(process.env.SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,`jar-send-${mode}-review-${width}.png`)});}
-   await page.locator('#jam-send-commit').click();await page.locator('#jam-send-status').filter({hasText:'Synthetic lost commit'}).waitFor();
+   await page.locator('#jam-send-commit').click();
+   if(mode==='submitted'){
+    await page.locator('#jam-send-receipt button').waitFor();
+    assert.equal(await page.locator('#jam-send-receipt code').textContent(),saved.quote.txid);
+    assert(await page.locator('#jam-send-recovery-note').isHidden());
+    assert.equal(await page.locator('#jam-send-receipt a').count(),0); // Regtest
+   } else await page.locator('#jam-send-status').filter({hasText:'Synthetic lost commit'}).waitFor();
    assert(await page.locator('#jam-send-commit').isHidden());assert.equal(actions.filter(v=>v==='commit_payment').length,1);
-   await page.locator('#jam-send-activity').click();await page.waitForFunction(()=>document.querySelector('#jam-payments').textContent.includes('Status unknown'));
+   await page.locator('#jam-send-activity').click();await page.waitForFunction(expected=>document.querySelector('#jam-payments').textContent.includes(expected),mode==='submitted'?'Submitted':'Status unknown');
+   await page.waitForFunction(()=>!document.querySelector('#jam-send-receipt').childElementCount);
    assert.equal(actions.filter(v=>v==='commit_payment').length,1);
    // A malformed recipient can never reach an actionable review.
    badQuote=true;if(withdrawal) { await page.locator('[data-jam-tool-open="bond"]').click();await page.getByRole('button',{name:'Review withdrawal',exact:true}).click();await page.locator('#jam-send-address').fill('bcrt1qsyntheticrecipient'); } else if(bond) { await page.locator('[data-jam-tool-open="bond"]').click(); await page.locator('#jam-bond-coins input').check(); await page.locator('#jam-bond-review').click(); } else await page.locator('#jam-send').click();await page.locator('#jam-send-prepare').click();
    await page.locator('#jam-send-status').filter({hasText:'review changed'}).waitFor();assert(await page.locator('#jam-send-commit').isHidden());
    await page.evaluate(()=>{document.querySelector('#wallet').hidden=true;});await page.waitForFunction(()=>!document.querySelector('#jam-send-dialog').open);
    assert.deepEqual(errors,[]);assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)));
-   await page.close();console.log('Jars '+mode+' review, lost submission and wallet lock passed at '+width+'px');
+   await page.close();console.log('Jars '+mode+' review, submission and wallet lock passed at '+width+'px');
   }
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1});

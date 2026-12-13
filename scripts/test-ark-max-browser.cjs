@@ -45,7 +45,12 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    await page.locator('#ark-max').check();await submit.click();await page.getByRole('button',{name:'Confirm',exact:true}).waitFor();await page.evaluate(()=>document.querySelector('#destination').value='changed');await page.getByRole('button',{name:'Confirm',exact:true}).click();await page.getByText('Payment details changed. Review again.',{exact:true}).waitFor();
    assert(!calls.some(c=>c.name==='submissions'&&c.body));await page.locator('#destination').fill('synthetic-ark-address');await submit.click();await page.getByRole('button',{name:'Confirm',exact:true}).click();
    await page.locator('#transaction-result-title').filter({hasText:'Transfer completed'}).waitFor();assert.equal(calls.filter(c=>c.name==='submissions'&&c.body).length,1);assert.equal(await page.locator('#ark-max').isChecked(),false);assert.equal(await page.locator('#amount').isEnabled(),true);
-   await page.locator('#transaction-result-done').click();await page.locator('#ark-max').check();await page.locator('#lock').click();assert.equal(await page.locator('#ark-max').isChecked(),false);assert.deepEqual(errors,[]);await page.close();
+   assert.equal(await page.locator('#receipt-links a').count(),0);
+   await page.locator('#transaction-result-done').click();
+   await page.locator('.metrics [data-view="ark-send"]').click();
+   assert.equal(await page.locator('#destination').inputValue(),'');
+   assert.equal(await page.locator('#amount').inputValue(),'');
+   await page.locator('#ark-max').check();await page.locator('#lock').click();assert.equal(await page.locator('#ark-max').isChecked(),false);assert.deepEqual(errors,[]);await page.close();
   }
   console.log('PASS Ark Send Max: recovery reserve review, exact capped debit, cancel, changed-mode/destination rejection, malformed/old quotes, success/lock cleanup at three widths');
  }finally{await browser.close();}

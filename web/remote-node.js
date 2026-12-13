@@ -167,7 +167,8 @@
         showRecord(result);
         PaperclipNavigation.show('node-activity');
         $('node-status').textContent = result.state === 'succeeded' ? 'Payment succeeded.' : 'Payment recorded. Check its status below before another send.';
-        if (result.state === 'succeeded') transactionResult('success','Payment succeeded','Your node confirms this payment completed.',result.payment_hash);
+        if (result.state === 'succeeded') transactionResult('success','Payment succeeded','Your node confirms this payment completed.',result.payment_hash,
+          {route:paymentRoute('Lightning node'),amount:satsText(result.amount_msat),sats:Number(result.amount_msat)/1000,label:'Payment hash',activity:false});
       } catch (_) {
         if (current(context)) {
           showRecord({node_id:saved.node_id,payment_hash:review.payment_hash,amount_msat:review.amount_msat,receive:false,state:'unknown'});

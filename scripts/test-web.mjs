@@ -42,7 +42,7 @@ function fixture(network, lightningEnabled = true, empty = false) {
         : path.endsWith('/boards/prepare') ? {request_id:'b'.repeat(64),board_amount_sat:25000,total_sat:26000,net_sat:23000,reserve_sat:2000,network_fee_sat:1000,boarding_fee_sat:500,recovery_anchor_sat:1000,recovery_miner_fee_sat:1000}
         : path.endsWith('/boards/commit') ? {state:'pending',txid:'b'.repeat(64)}
         : path.endsWith('/onchain/send/prepare') ? {...JSON.parse(options.body),request_id:'a'.repeat(64),fee_sat:100,total_sat:JSON.parse(options.body).amount_sat+100}
-        : path.endsWith('/onchain/send/commit') ? {txid: 'test-txid',state:'submitted'} : [];
+        : path.endsWith('/onchain/send/commit') ? {txid: 'a'.repeat(64),state:'submitted'} : [];
       return {ok: true, status: 200, json: async () => envelope?{id:envelope.id,operation:envelope.operation,state:'received',result}:result};
     }});
   vm.runInContext(source, context);
@@ -73,7 +73,7 @@ for (const network of ['bitcoin', 'regtest']) {
   f.element('chain-amount').value = '1234';
   await f.trigger('chain-send', 'onsubmit');
   assert.deepEqual(JSON.parse(f.calls.find(c => c.path.endsWith('/onchain/send/commit')).options.body), {request_id:'a'.repeat(64),total_sat:1334});
-  assert.equal(f.element('chain-result').textContent, 'test-txid');
+  assert.equal(f.element('chain-result').textContent, 'a'.repeat(64));
   f.element('ln-destination').value = 'lno-test-offer';
   f.element('ln-amount').value = '2000';
   await f.trigger('ln-pay', 'onsubmit');

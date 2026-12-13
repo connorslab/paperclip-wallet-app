@@ -54,13 +54,19 @@
     if(bond) { $('jam-send-amount').value=String(bond.total); $('jam-send-address').value=bond.address; $('jam-send-coinjoin').checked=false; }
     else if(wasBond) { if(!withdrawal) $('jam-send-amount').value=''; $('jam-send-address').value=''; }
     sendTicket++; sendDraft=null; sendReview=null; sendAttempted=false; sendSubmitting=false; sendJar=withdrawal ? 0 : selected;
+    $('jam-send-receipt').replaceChildren();
+    $('jam-send-recovery-note').hidden=false;
     $('jam-send-result').textContent='Check payment activity'; $('jam-send-status').textContent='';
     $('jam-send-title').textContent=withdrawal?'Withdraw fidelity bond':(bond?'Fund from ':'Send from ')+jars.find(jar=>jar.id===sendJar).name;
     renderSend(); sendDialog.showModal(); $(bond?'jam-send-rate':'jam-send-address').focus();
   };
   $('jam-send').onclick = () => openSend();
   $('jam-send-close').onclick = () => sendDialog.close();
-  sendDialog.addEventListener('close',()=>{ sendTicket++; sendReview=null; sendDraft=null; });
+  sendDialog.addEventListener('close',()=>{
+    if (sendDialog.open) return;
+    sendTicket++; sendReview=null; sendDraft=null;
+    $('jam-send-receipt').replaceChildren();
+  });
   new MutationObserver(()=>{ if(panel.hidden || !$('jam-dashboard').hidden && !authorization) sendDialog.close(); }).observe(panel,{attributes:true,attributeFilter:['hidden']});
   $('jam-send-prepare').onclick = () => work(async()=>{
     if (sendAttempted || !sendDialog.open) return;
@@ -99,6 +105,16 @@
     if(ticket!==sendTicket || !sendDialog.open) return;
     if(result.id!==id || !['submitted','submitting','unknown'].includes(result.state) || !['wallet','jar','purpose','destination','txid','amount_sat','fee_sat','total_sat','coinjoin','maker_fee_sat','mining_fee_sat','network_fee_sat','maker_count','broadcast_policy','bond_locktime','bond_outpoint'].every(key=>result.quote?.[key]===row.quote[key])) throw new Error('Check Jars payment activity before another action.');
     $('jam-send-result').textContent=result.state==='submitted'?'Submitted · awaiting confirmation':'Status unknown';
+    if(result.state==='submitted') {
+      const receipt=$('jam-send-receipt');
+      $('jam-send-recovery-note').hidden=true;
+      const value=document.createElement('strong'), id=document.createElement('code');
+      value.textContent=amount(row.quote.amount_sat);
+      PaperclipUSD.set(value,row.quote.amount_sat);
+      id.textContent=row.quote.txid;
+      receipt.append(value,id);
+      PaperclipReceipt.transactionActions(receipt,row.quote.txid);
+    }
   });
   $('jam-send-discard').onclick = () => work(async()=>{
     if(!sendDraft || !sendReview) return;
@@ -423,6 +439,7 @@
         const note = document.createElement('p'); note.className = 'hint';
         note.textContent = payment.state === 'submitted' ? 'Seen by your node. Confirmation has not been checked.' : 'This review has not been sent.';
         card.append(note);
+        if (payment.state==='submitted') PaperclipReceipt.transactionActions(card,payment.quote?.txid);
       }
       if (['preparing','prepared'].includes(payment.state)) {
         const discard = document.createElement('button'); discard.textContent = 'Discard review'; discard.className = 'secondary';
