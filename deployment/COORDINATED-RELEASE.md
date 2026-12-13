@@ -12,6 +12,12 @@ sections identify the builds tested on each platform. Do not reuse an uploaded
 build number, rewrite an existing release tag, or replace a published binary in
 place.
 
+## StartOS publication checks
+
+1. Confirm that the registry accepted both signed packages for x86-64 and ARM64.
+2. Update the Paperclip Wallet card on the [Start9 registry page](https://start9.paperclip-xbt.xyz/) and the StartOS section of the [wallet directory](https://paperclip-xbt.xyz/wallet/). The registry upload leaves the public page unchanged.
+3. Open both pages without signing in. Check the package revision and beta number. Follow the release links and verify that both pages point to the same GitHub release and signed downloads.
+
 ## Desktop and server beta 8, December 13, 2026
 
 [Wallet directory](https://paperclip-xbt.xyz/wallet/) · [Wallet source](https://github.com/connorslab/paperclip-wallet-app/commit/1c4a2f404b12c3eafe01de1a7baeae8aca2c62a5)
