@@ -75,7 +75,11 @@ jobs:
           done
           docker exec wallet-smoke python3 /usr/local/lib/paperclip/health.py
           docker exec wallet-smoke python3 -c "import os; assert os.environ['BARKD_UI_DEFAULT_ARK_SERVER']=='https://ark.paperclip-xbt.xyz'"
+          docker cp wallet-smoke:/usr/local/bin/paperclip-walletd "$RUNNER_TEMP/paperclip-walletd"
           docker rm -f wallet-smoke
+          sudo apt-get update -qq
+          sudo apt-get install -y protobuf-compiler
+          python3 scripts/test-server-setup.py "$RUNNER_TEMP/paperclip-walletd"
           docker run --rm --network none --entrypoint paperclip-wallet "$IMAGE" --version | grep -F '0.10.0'
           docker run --rm --network none -v "$PWD:/tests:ro" --entrypoint python3 "$IMAGE" /tests/deployment/test_daemon.py
           docker run --rm --network none -v "$PWD:/tests:ro" --entrypoint python3 "$IMAGE" /tests/deployment/desktop/test_native_daemon.py --binary /usr/local/bin/paperclip-walletd
