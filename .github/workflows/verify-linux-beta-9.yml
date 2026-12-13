@@ -1,0 +1,47 @@
+name: Check 0.2.3 desktop installers against previous signed releases
+on:
+  push:
+    branches: [codex/verify-linux-beta-9]
+permissions:
+  contents: write
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - name: Fetch the previous public installer and pinned candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+            ext=linux-amd64.deb
+            old=b77259146e2e0a4df449fabd6ae9f5bd11079200ac4d1d58e38002f60ad1ff3b
+            new=f2c2f71e4546b02cda562dc5f4fd201acb7fdda9754ae8a9d37d239e2a90e5b3
+          gh release download v0.10.0-beta.8 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.2-$ext"
+          gh release download v0.10.0-beta.9 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.3-$ext"
+          printf '%s  %s\n' "$old" "Paperclip-Wallet-0.2.2-$ext" "$new" "Paperclip-Wallet-0.2.3-$ext" | sha256sum -c -
+      - name: Test actual Linux upgrade and data preservation
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          test ! -e /usr/bin/paperclip-wallet
+          tmp=$(mktemp -d)
+          export XDG_DATA_HOME=$tmp
+          mkdir "$tmp/paperclip"
+          echo 'test marker' >"$tmp/paperclip/probe"
+          for v in 0.2.2 0.2.3;do
+            sudo dpkg -i "Paperclip-Wallet-$v-linux-amd64.deb"
+            test "$(dpkg-query -W -f='${Version}' paperclip-wallet)" = "$v"
+            paperclip-wallet --help
+            grep -qx 'test marker' "$tmp/paperclip/probe"
+          done
+          grep -aq chooseCoins /usr/lib/paperclip-wallet/bin/paperclip-walletd
+          grep -aq segwit_account /usr/lib/paperclip-wallet/bin/paperclip-walletd
+          sudo dpkg -r paperclip-wallet
+          test ! -e /usr/bin/paperclip-wallet
+          grep -qx 'test marker' "$tmp/paperclip/probe"
