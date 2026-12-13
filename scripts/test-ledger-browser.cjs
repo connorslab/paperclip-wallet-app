@@ -159,9 +159,29 @@ async function check(browser, platform, width) {
     await page.locator((view.startsWith('onchain') ? '.home' : '.view-nav')+' [data-view="'+view+'"]').click();
     if (view === 'activity') await page.locator('.activity-row').first().waitFor();
     await capture(view);
-    if (view === 'onchain-send' && width === 390) await scanPayment(page,capture);
+    if (view === 'onchain-send') {
+      const input = await page.locator('#chain-destination').boundingBox();
+      const scan = await page.locator('.scan-payment[aria-controls=chain-destination]').boundingBox();
+      assert(scan.y >= input.y && scan.y+scan.height <= input.y+input.height &&
+        scan.x >= input.x && scan.x+scan.width <= input.x+input.width,JSON.stringify({width,input,scan}));
+      if (width === 390) await scanPayment(page,capture);
+    }
     await page.locator('.view-nav [data-view=overview]').click();
   }
+  invalid = false;
+  await page.locator('.home [data-view=onchain]').click();
+  assert(await page.locator('#chain-send').isHidden());
+  assert(await page.locator('#deposit').isHidden());
+  assert(await page.locator('#onchain-message').isHidden());
+  await page.locator('.chain-shortcuts [data-view=onchain-send]').click();
+  await page.locator('[data-screen=onchain-send] [data-back]').click();
+  await page.locator('.chain-shortcuts [data-view=onchain-message]').click();
+  assert(await page.locator('#onchain-message').isVisible());
+  await capture('onchain-message');
+  await page.locator('.message-card [data-back]').click();
+  await page.locator('[data-open-ledger=coins]').click();
+  await page.locator('.inventory-row').first().waitFor();
+  assert.equal(await page.locator('[data-ledger=coins]').getAttribute('aria-pressed'),'true');
   for (const view of ['onchain','ark-send','ark-receive','ark-lightning','node','bridge','bridge-send','bridge-reusable','health','wallets','recovery']) {
     await page.evaluate(view => PaperclipNavigation.show(view),view);
     await page.locator('#view-title').waitFor();

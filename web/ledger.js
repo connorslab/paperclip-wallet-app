@@ -161,13 +161,21 @@ window.PaperclipLedger = (() => {
     void load();
   }
 
+  let requestedTab = null;
+  for (const button of document.querySelectorAll('[data-open-ledger]')) button.onclick = () => {
+    requestedTab = button.dataset.openLedger;
+    PaperclipNavigation.show('overview');
+    document.querySelector('[data-ledger="'+button.dataset.openLedger+'"]').focus();
+    $('ledger').scrollIntoView({block:'start'});
+  };
   for (const button of document.querySelectorAll('[data-ledger]')) button.onclick = () => select(button.dataset.ledger);
   for (const control of [search,filter,sort]) control.oninput = () => { page = 0; render(); };
   $('ledger-next').onclick = () => { page++; render(); };
   $('ledger-prev').onclick = () => { page--; render(); };
   window.addEventListener('paperclip:view', event => {
-    if (event.detail === 'overview') select('recent');
+    if (event.detail === 'overview') select(requestedTab || 'recent');
     else revision++;
+    requestedTab = null;
   });
   return {
     load,

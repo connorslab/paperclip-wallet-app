@@ -619,9 +619,22 @@ button .glyph {margin-right:8px}
 .lightning-wallet-card .actions {padding:0}
 .lightning-bridge-card .menu-row {background:#101925}
 #chain-send,#send,#onchain-message,#board {max-width:660px}
-[data-screen=onchain] [data-back],.section-back button {margin-bottom:18px}
-[data-screen=onchain] [data-back],.section-back button.secondary {padding:4px 0;background:none;border:0;color:var(--focus)}
-#wallet[data-page=onchain] [data-payment-screen=onchain-receive] [data-back] {display:none}
+:is([data-screen=onchain],.chain-payment) [data-back],.section-back button {margin-bottom:18px}
+:is([data-screen=onchain],.chain-payment) [data-back],.section-back button.secondary {padding:4px 0;background:none;border:0;color:var(--focus)}
+.chain-shortcuts {display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:760px) { .chain-shortcuts {grid-template-columns:minmax(0,1fr)} }
+.wallet-content .chain-shortcuts .menu-row {margin:0}
+.chain-shortcuts [data-view=onchain-send]::before {content:"↗"}
+.chain-shortcuts [data-view=onchain-receive]::before {content:"↙"}
+.chain-shortcuts [data-open-ledger=coins]::before {content:"◎"}
+.chain-shortcuts [data-open-ledger=addresses]::before {content:"▤"}
+.chain-shortcuts [data-view=onchain-message]::before {content:"✎"}
+.chain-shortcuts [data-view=onchain-message] {grid-column:1/-1}
+.activity-controls {display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;margin:20px 0}
+.activity-controls #activity-filters,.activity-controls #activity-search {margin:0;flex:1 1 280px;max-width:none;min-width:0}
+.activity-controls #activity-search {height:54px}
+.wallet-content .own-wallet-transfer button.secondary {padding:8px 14px;background:#ff865610;border:1px solid #ff865630}
+.wallet-content .own-wallet-transfer button.secondary:hover {background:#ff865628}
 
 .settings-menu section,.settings-connections section {margin:0}
 .settings-menu,.settings-connections {display:flex;flex-direction:column;gap:16px}
@@ -726,18 +739,18 @@ body:has(#setup:not([hidden])) .welcome {display:none}
   background:#ff86561a;color:var(--focus);border:1px solid #ff865634;width:44px;height:44px;
   border-radius:14px;display:grid;place-items:center;flex:none;font-size:23px;font-weight:500;
 }
-[data-payment-screen=onchain-send] .payment-banner::before {content:"↗"}
-[data-payment-screen=onchain-receive] .payment-banner::before {content:"↙"}
+[data-screen=onchain-send] .payment-banner::before {content:"↗"}
+[data-screen=onchain-receive] .payment-banner::before {content:"↙"}
 .payment-banner h2 {margin:3px 0 0}
 .payment-source {margin-left:auto;text-align:right;display:grid;gap:2px}
 .payment-source strong {font-size:20px;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .payment-source small {color:var(--muted);font-size:13px}
 .wallet-content :is(#chain-send,#send,#onchain-message,#board,#node-pay,#node-receive) {max-width:none}
-#chain-send>button:not(.secondary),#send>button:not(.secondary),[data-payment-screen] #deposit {margin-top:5px;min-width:min(240px,100%)}
+#chain-send>button:not(.secondary),#send>button:not(.secondary),.chain-payment #deposit {margin-top:5px;min-width:min(240px,100%)}
 #chain-send input,#send input {font-size:16px}
 #chain-amount,#amount {font-weight:600;font-variant-numeric:tabular-nums}
 #chain-send .compact-check,#send .compact-check {margin-block:12px}
-.wallet-content [data-payment-screen] .hint {margin-top:12px}
+.wallet-content .chain-payment .hint {margin-top:12px}
 #node-setup,#node-recovery,[data-screen=wallets]>details {
   padding:0 16px;border-radius:14px;background:#101a29;border:1px solid var(--stroke);margin:12px 0;
 }
@@ -795,9 +808,8 @@ dialog::backdrop {background:#060c16b8;backdrop-filter:blur(5px)}
   #wallet[data-page=onchain] .wallet-content {
     display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;
   }
-  #wallet[data-page=onchain] .wallet-content>[data-screen=onchain] {margin:0;width:100%;min-width:0}
-  #wallet[data-page=onchain] :is(.message-card,[data-payment-screen=onchain-send]) {grid-column:1/-1}
-  #wallet[data-page=onchain] [data-payment-screen=onchain-receive] {grid-column:1/-1}
+  #wallet[data-page=onchain] .wallet-content>[data-screen=onchain] {margin:0;width:100%;min-width:0;align-self:stretch}
+  #wallet[data-page=onchain] .chain-tools {grid-column:1/-1}
   #chain-send,#send {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);column-gap:18px;align-items:center}
   #chain-send>*:not(label,.scan-field),#send>*:not(label,.scan-field) {grid-column:1/-1;justify-self:start}
   #chain-send label,#send label {min-width:0}
@@ -816,7 +828,7 @@ dialog::backdrop {background:#060c16b8;backdrop-filter:blur(5px)}
   .wallet-content .menu-row {padding:12px}
   .wallet-content h2 {font-size:19px}
   .wallet-content .task-switch button {font-size:12px;padding:8px 4px}
-  #chain-send>button:not(.secondary),#send>button:not(.secondary),[data-payment-screen] #deposit {width:100%}
+  #chain-send>button:not(.secondary),#send>button:not(.secondary),.chain-payment #deposit {width:100%}
 }
 
 /* Payment review uses the exact fields returned by each quote. */
@@ -884,10 +896,10 @@ dialog::backdrop {background:#060c16b8;backdrop-filter:blur(5px)}
 }
 
 /* Keep the scan action next to its destination, including inside a send sheet. */
-.scan-field {position:relative;min-width:0;width:100%}
+.scan-field {position:relative;min-width:0;width:100%;margin-bottom:18px}
 .scan-field:has(>label[hidden]) {display:none}
-.scan-field>label {display:block;margin:0}
-.scan-field>label :is(input,textarea) {width:100%;min-height:52px;padding-right:100px}
+.wallet-content .scan-field>label {display:block;margin:0}
+.wallet-content .scan-field>label :is(input,textarea) {display:block;margin-bottom:0;width:100%;min-height:52px;padding-right:100px}
 .scan-field>button.secondary.scan-payment {position:absolute;bottom:5px;right:5px;min-height:42px;width:auto;margin:0;padding:0 13px;font-size:.84rem}
 #qr-scanner {width:min(94vw,440px);max-height:92dvh;overflow:auto}
 #qr-scanner video {display:block;width:100%;max-height:50dvh;object-fit:contain;border-radius:16px}

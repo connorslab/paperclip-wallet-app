@@ -27,7 +27,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'image/svg+xml'});
    });
    await page.goto('http://wallet.test/');await page.locator('#token').fill('fixture');await page.getByRole('button',{name:'Unlock wallet',exact:true}).click();await page.locator('#wallet').waitFor({state:'visible'});
-   await page.locator('[data-view=onchain]').first().click();
+   await page.locator('.home [data-view=onchain-send]').first().click();
    const hot=page.locator('#chain-send .own-wallet-transfer');
    await hot.getByRole('button').click();await hot.locator('select').selectOption(cold);
    await page.waitForFunction(()=>document.querySelector('#chain-destination').value==='bcrt1qsyntheticcold');

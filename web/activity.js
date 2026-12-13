@@ -73,11 +73,20 @@ const PaperclipActivity = (() => {
   function render() {
     const list=document.getElementById('activity-list'),summary=document.getElementById('activity-summary');list.replaceChildren();selectedFilters();
     const sources=filter==='all'?['onchain','ark']:[filter];
-    const groups=sources.map(kind=>({kind,rows:kind==='ark'?ark:onchain}));
+    const query=document.getElementById('activity-search').value.trim().toLowerCase();
+    const matches=row=>[row.title,row.reference,row.when,row.change,format(row.change)]
+      .some(field=>field!=null && String(field).toLowerCase().includes(query)) ||
+      [row.badge,row.state].some(status=>status.toLowerCase().startsWith(query));
+    const groups=sources.map(kind=>{
+      const rows=kind==='ark'?ark:onchain;
+      return {kind,rows:query&&rows?rows.filter(matches):rows};
+    });
     const known=groups.flatMap(group=>group.rows||[]),missing=groups.filter(group=>group.rows===null);
-    summary.textContent=missing.length?missing.map(group=>labels[group.kind]).join(' and ')+' activity unavailable. Refresh to try again.':known.length+' records \u00b7 '+known.filter(row=>row.state==='pending').length+' awaiting completion';
+    summary.textContent=missing.length?missing.map(group=>labels[group.kind]).join(' and ')+' activity unavailable. Refresh to try again.':known.length+(known.length===1?' record':' records')+' \u00b7 '+known.filter(row=>row.state==='pending').length+' awaiting completion';
+    if(query&&!known.length&&!missing.length){list.append(element('p','No matches. Try a different amount, ID or status.','activity-empty'));return;}
     if(!known.length&&!missing.length){list.textContent=filter==='all'?'No activity yet. Deposits and payments will appear here.':'No '+labels[filter]+' activity yet.';return;}
     for(const group of groups) {
+      if(query&&group.rows?.length===0)continue;
       const container=element('div','','activity-group');container.dataset.activityGroup=group.kind;
       container.append(element('h3',labels[group.kind]));
       if(group.rows===null)container.append(element('p','Could not load '+labels[group.kind]+' activity. This does not mean a payment failed.','activity-empty'));
@@ -87,11 +96,11 @@ const PaperclipActivity = (() => {
     }
   }
   function reset() {
-    ark=null;onchain=null;filter='all';selectedFilters();
+    ark=null;onchain=null;filter='all';document.getElementById('activity-search').value='';selectedFilters();
     document.getElementById('activity-list').replaceChildren();document.getElementById('activity-summary').textContent='';
   }
   return {
-    init(){document.getElementById('activity-filters').addEventListener('click',event=>{const next=event.target.closest('[data-activity-filter]')?.dataset.activityFilter;if(['all','ark','onchain'].includes(next)){filter=next;render();}});},
+    init(){document.getElementById('activity-search').addEventListener('input',render);document.getElementById('activity-filters').addEventListener('click',event=>{const next=event.target.closest('[data-activity-filter]')?.dataset.activityFilter;if(['all','ark','onchain'].includes(next)){filter=next;render();}});},
     set(arkRecords,chainRecords){ark=records(arkRecords)?.map(arkRow)??null;onchain=records(chainRecords)?.slice().reverse().map(row=>chainRow(row))??null;render();return ark!==null&&onchain!==null;},
     preview(rows, qr) {
       const valid = records(rows);

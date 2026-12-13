@@ -48,7 +48,7 @@ const a='a'.repeat(64), b='b'.repeat(64), cold='c'.repeat(64);
   assert.equal(await other.evaluate(()=>PaperclipAccounts.hotProfileId),'');
   await other.close();
   // A late old balance cannot overwrite the next wallet or cross its route.
-  await page.evaluate(()=>PaperclipNavigation.show('onchain'));
+  await page.evaluate(()=>PaperclipNavigation.show('onchain-send'));
   const transfer=page.locator('#chain-send .own-wallet-transfer');
   await transfer.getByRole('button',{name:'Move to my other wallet'}).click();
   await transfer.locator('select').selectOption('hot:'+b);

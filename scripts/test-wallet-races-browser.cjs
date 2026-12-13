@@ -114,7 +114,7 @@ const cold='a'.repeat(64);
    assert.equal(await page.locator('#cold-address').textContent(),'','Old receive response must not populate the new session');
   });
   await scenario('late hot-send response cannot reopen a receipt after relock',async({page,hold,unlock,settled,calls})=>{
-   await page.locator('.overview-note [data-view="onchain"]').click();
+   await page.locator('.home [data-view="onchain-send"]').click();
    await page.locator('#chain-destination').fill(signer.receive_address);await page.locator('#chain-amount').fill('1000');
    const delayed=hold(name=>name==='onchain/send/commit');
    await page.getByRole('button',{name:'Review on-chain payment',exact:true}).click();await page.getByRole('button',{name:'Confirm',exact:true}).click();await delayed.seen;

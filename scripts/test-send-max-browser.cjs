@@ -24,7 +24,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'image/svg+xml'});
    });
    await page.goto('http://wallet.test/');await page.locator('#token').fill('fixture-token');await page.getByRole('button',{name:'Unlock wallet',exact:true}).click();await page.locator('#wallet').waitFor({state:'visible'});
-   await page.locator('.overview-note [data-view="onchain"]').click();await page.locator('#chain-destination').fill(quote.destination);await page.locator('#chain-max').check();assert.equal(await page.locator('#chain-amount').isEnabled(),false);
+   await page.locator('.home [data-view="onchain-send"]').click();await page.locator('#chain-destination').fill(quote.destination);await page.locator('#chain-max').check();assert.equal(await page.locator('#chain-amount').isEnabled(),false);
    const submit=page.getByRole('button',{name:'Review on-chain payment',exact:true});
    await submit.click();await page.locator('#review-title').waitFor({state:'visible'});
    const text=await page.locator('.review-content').textContent();for(const term of ['Send Max','9,900','100','10,000'])assert(text.includes(term));

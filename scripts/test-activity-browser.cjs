@@ -45,6 +45,21 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    assert.equal(await page.locator('#activity-list img').count(),0);assert.equal(await page.evaluate(()=>window.pwned),undefined);
    await page.locator('[data-activity-filter="onchain"]').click();assert.equal(await page.locator('#activity-list .activity-row').count(),3);
    assert.equal(await page.locator('[data-activity-filter="onchain"]').getAttribute('aria-pressed'),'true');
+   const beforeSearch=requests;
+   for (const query of ['71000','-71,000','Unconfirmed',send.toUpperCase()]) {
+    await page.fill('#activity-search',query);
+    assert.equal(await page.locator('#activity-list .activity-row').count(),1);
+    assert.match(await page.locator('#activity-list .activity-row').textContent(),/Sent on-chain/);
+   }
+   await page.fill('#activity-search','confirmed');
+   assert.equal(await page.locator('#activity-list .activity-row').count(),2,'Confirmed must exclude unconfirmed');
+   await page.fill('#activity-search','settled-movement');
+   assert.match(await page.locator('#activity-list').textContent(),/No matches/);
+   await page.locator('[data-activity-filter="all"]').click();
+   assert.equal(await page.locator('#activity-list .activity-row').count(),1);
+   await page.locator('[data-activity-filter="onchain"]').click();
+   await page.fill('#activity-search','');
+   assert.equal(requests,beforeSearch,'Search never contacts the server');
    assert.match(await page.locator('#activity-list .activity-row').first().textContent(),/On-chain transfer/,'Keep server observation order, newest first');
    await page.locator('#activity-list .activity-row').nth(1).locator('> details > summary').click();
    assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)),'Expanded details must fit');
