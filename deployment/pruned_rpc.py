@@ -110,6 +110,8 @@ class Index:
         self.node, self.first, self.fetch_timeout = node, first_height, fetch_timeout
         self.lock = threading.RLock()
         self.fetch_lock = threading.Lock()
+        self.peer_cursor = 0
+        self.waiting_history = None
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA synchronous=FULL')
@@ -136,7 +138,7 @@ class Index:
     def tip(self):
         return self.db.execute('SELECT height,hash FROM block ORDER BY height DESC LIMIT 1').fetchone()
 
-    def fetch_block(self, blockhash, verbosity=1):
+    def fetch_block(self, blockhash, verbosity=1, *, indexing=False):
         """Let Knots retrieve and validate a known block; never trust peer JSON."""
         try:
             return self.node.call('getblock', [blockhash, verbosity])
@@ -145,10 +147,18 @@ class Index:
                 raise
         # A header known to our node is required before requesting any data.
         self.node.call('getblockheader', [blockhash, True])
+        if indexing:
+            # The worker holds the write lock while waiting for up to three
+            # peers. Serve only a negative readiness snapshot during that wait.
+            self.waiting_history = self.coverage(self.tip(), {}, waiting=True)
         with self.fetch_lock:
             peers = self.node.call('getpeerinfo')
             peers = [p for p in peers if int(p.get('services', '0'), 16) & 9 == 9]
-            for peer in peers[:3]:
+            # A fixed first three can keep bootstrap stuck forever even when
+            # another full peer has the block. Keep each attempt bounded.
+            for _ in range(min(3, len(peers))):
+                peer = peers[self.peer_cursor % len(peers)]
+                self.peer_cursor += 1
                 try:
                     self.node.call('getblockfrompeer', [blockhash, peer['id']])
                 except RpcError:
@@ -176,9 +186,12 @@ class Index:
                     self.db.execute('DELETE FROM block WHERE height=?', [tip[0]])
                 tip = self.tip()
             start = tip[0] + 1 if tip else self.first
+            if start > chain['blocks']:
+                self.waiting_history = None
             for height in range(start, min(chain['blocks'] + 1, start + limit)):
                 blockhash = self.node.call('getblockhash', [height])
-                block = self.fetch_block(blockhash)
+                block = self.fetch_block(blockhash, indexing=True)
+                self.waiting_history = None
                 if block['hash'] != blockhash or block['height'] != height:
                     raise RpcError(-28, 'Backend returned a different block')
                 tip = self.tip()
@@ -191,16 +204,21 @@ class Index:
                     self.db.executemany('INSERT INTO tx VALUES (?,?)', [(txid, height) for txid in block['tx']])
             return self.info()
 
+    def coverage(self, tip, chain, waiting=False):
+        return {'version': 1, 'first_height': self.first, 'genesis': self.genesis,
+                'best_block_height': tip[0] if tip else self.first - 1,
+                'best_block_hash': tip[1] if tip else None,
+                'synced': bool(not waiting and tip and not chain.get('initialblockdownload', True)
+                               and tip[0] == chain['blocks'] and tip[1] == chain['bestblockhash']),
+                'waiting_for_block': waiting,
+                'missing_blocks': 'knots-peer-fetch', 'unknown_transactions': 'error'}
+
     def info(self):
+        waiting = self.waiting_history
+        if waiting is not None:
+            return waiting.copy()
         with self.lock:
-            chain = self.node.call('getblockchaininfo')
-            tip = self.tip()
-            return {'version': 1, 'first_height': self.first, 'genesis': self.genesis,
-                    'best_block_height': tip[0] if tip else self.first - 1,
-                    'best_block_hash': tip[1] if tip else None,
-                    'synced': bool(tip and not chain.get('initialblockdownload', True)
-                                   and tip[0] == chain['blocks'] and tip[1] == chain['bestblockhash']),
-                    'missing_blocks': 'knots-peer-fetch', 'unknown_transactions': 'error'}
+            return self.coverage(self.tip(), self.node.call('getblockchaininfo'))
 
     def transaction(self, txid, verbose=False, blockhash=None):
         with self.lock:

@@ -9,6 +9,10 @@ use axum::{Json, Router, debug_handler};
 
 use bitcoin::Amount;
 use bitcoin_ext::BlockHeight;
+#[cfg(feature = "web-ui")]
+use bitcoin_ext::rpc::{check_installed_xbt_node, TxindexError};
+#[cfg(feature = "web-ui")]
+use bark_json::web::{BitcoindAuth, ChainSourceConfig};
 use utoipa::OpenApi;
 
 use ark::VtxoId;
@@ -328,6 +332,27 @@ struct PlatformQuery {
 	check: Option<String>,
 }
 
+/// Only the host supplies the endpoint and cookie. Never return upstream RPC
+/// messages, paths, block hashes or authentication data to the setup page.
+#[cfg(feature = "web-ui")]
+async fn installed_node_status() -> serde_json::Value {
+	let unavailable = serde_json::json!({"ready": false, "state": "unavailable"});
+	let Ok(path) = std::env::var("PAPERCLIP_PLATFORM_CONNECTION") else { return unavailable };
+	let Ok(bytes) = tokio::fs::read(path).await else { return unavailable };
+	let Ok(ChainSourceConfig::Bitcoind { bitcoind, bitcoind_auth: BitcoindAuth::Cookie { cookie } })
+		= serde_json::from_slice(&bytes) else { return unavailable };
+	let check = check_installed_xbt_node(bitcoind, cookie);
+	match tokio::time::timeout(Duration::from_secs(8), check).await {
+		Ok(Ok(())) => serde_json::json!({"ready": true}),
+		Ok(Err(TxindexError::Indexing { remaining })) =>
+			serde_json::json!({"ready": false, "state": "indexing", "remaining": remaining}),
+		Ok(Err(TxindexError::WaitingForBlock)) => serde_json::json!({"ready": false, "state": "waiting_for_block"}),
+		Ok(Err(TxindexError::Syncing)) => serde_json::json!({"ready": false, "state": "syncing"}),
+		Ok(Err(TxindexError::Incomplete)) => serde_json::json!({"ready": false, "state": "mismatch"}),
+		_ => unavailable,
+	}
+}
+
 /// Report local choices without touching an indexer until the user selects it.
 /// Verify the selected chain before the UI submits any wallet creation request.
 async fn platform_node(Query(query): Query<PlatformQuery>) -> Json<serde_json::Value> {
@@ -335,6 +360,10 @@ async fn platform_node(Query(query): Query<PlatformQuery>) -> Json<serde_json::V
 	let umbrel = std::env::var("PAPERCLIP_UMBREL_INDEXERS").unwrap_or_default();
 	let indexers = package_indexers(&startos, &umbrel);
 	if let Some(check) = query.check {
+		#[cfg(feature = "web-ui")]
+		if check == "installed" {
+			return Json(installed_node_status().await);
+		}
 		let mut ready = false;
 		#[cfg(feature = "web-ui")]
 		if let Some((_, url)) = indexers.iter().find(|(id, _)| *id == check) {
@@ -345,8 +374,11 @@ async fn platform_node(Query(query): Query<PlatformQuery>) -> Json<serde_json::V
 	}
 	let available = std::env::var("PAPERCLIP_PLATFORM_CONNECTION")
 		.ok().is_some_and(|path| std::path::Path::new(&path).is_file());
+	// The supervisor only writes the connection after Knots finishes initial sync.
+	let configured = std::env::var("PAPERCLIP_NODE_RPC_URL").is_ok_and(|url| !url.is_empty());
 	let indexers = indexers.into_iter().collect::<std::collections::BTreeMap<_, _>>();
-	Json(serde_json::json!({"available": available, "preferred": indexers.get_key_value(startos.as_str()).map(|(id, _)| id), "indexers": indexers}))
+	Json(serde_json::json!({"available": available, "configured": configured,
+		"preferred": indexers.get_key_value(startos.as_str()).map(|(id, _)| id), "indexers": indexers}))
 }
 
 #[test]

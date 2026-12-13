@@ -16,7 +16,8 @@ from urllib.request import ProxyHandler, Request, build_opener
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'deployment'))
 from node_tor import arguments
-from test_umbrel_restore import EmptyChain, ThreadingHTTPServer
+from pruned_rpc import Index, RpcError, XBT_ACTIVATION, make_server
+from test_umbrel_restore import EmptyChain, GENESIS, ThreadingHTTPServer
 HTTP = build_opener(ProxyHandler({}))
 
 
@@ -66,6 +67,144 @@ def daemon(binary, wallet, environment):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 raise
+
+
+class Knots:
+    """Two synthetic activated blocks served through the packaged adapter."""
+    genesis = '00' * 32
+    native_index = False
+    syncing = False
+    pruned = False
+    header = '00' * 164
+
+    def call(self, method, params=()):
+        if method == 'getindexinfo':
+            return {'txindex': {'synced': True}} if self.native_index else {}
+        if method == 'getblockchaininfo':
+            return dict(chain='main', blocks=XBT_ACTIVATION+1, bestblockhash='02'*32,
+                        initialblockdownload=self.syncing)
+        if method == 'getblockheader':
+            return self.header
+        if method == 'getblockhash':
+            return {0:self.genesis, XBT_ACTIVATION:'01'*32, XBT_ACTIVATION+1:'02'*32}[params[0]]
+        if method == 'getpeerinfo':
+            return []
+        if method == 'getblock':
+            if self.pruned:
+                raise RpcError(-1, 'Block not available (pruned data)')
+            return dict(hash=params[0], height=XBT_ACTIVATION + (params[0] == '02'*32),
+                        previousblockhash='01'*32, tx=[])
+        raise AssertionError(method)
+
+
+@contextmanager
+def knots_adapter(node, first_height):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        cookie, config = root/'client.cookie', root/'platform-wallet.json'
+        cookie.write_text('fixture:' + secrets.token_hex(32))
+        index = Index(root/'index.sqlite', node, first_height)
+        with make_server(index, '127.0.0.1', 0, cookie) as service:
+            worker = threading.Thread(target=service.serve_forever, daemon=True)
+            worker.start()
+            url = f'http://127.0.0.1:{service.server_port}'
+            env = dict(BARKD_UI_PLATFORM='startos', PAPERCLIP_PLATFORM_CONNECTION=str(config),
+                       PAPERCLIP_NODE_RPC_URL=url, PAPERCLIP_PRUNED_RPC='1')
+            try:
+                def connect():
+                    config.write_text(json.dumps(dict(bitcoind=dict(bitcoind=url,
+                        bitcoind_auth=dict(cookie=dict(cookie=str(cookie)))))))
+                yield root, env, index, connect
+            finally:
+                service.shutdown()
+                worker.join()
+                index.db.close()
+
+
+def exercise_knots(binary):
+    node = Knots()
+    with knots_adapter(node, XBT_ACTIVATION) as (root, env, index, connect):
+        env['PAPERCLIP_XBT_MAINNET'] = '1'
+        with daemon(binary, root/'wallet', env) as api:
+            def check():
+                return api('v1/wallet/platform-node?check=installed')
+            assert api('v1/wallet/platform-node')['configured']
+            assert check() == dict(ready=False, state='unavailable')
+            connect()
+            assert check() == dict(ready=False, state='indexing', remaining=2)
+            assert index.tip() is None
+            # Direct requests must still fail before any wallet is written.
+            body = dict(network='mainnet', ark_server='http://127.0.0.1:1', force=False,
+                        chain_source='platform', seed_generation={'method':'system', 'words':24})
+            try:
+                api('v1/wallet/create-with-entropy', body)
+            except HTTPError as error:
+                assert b'2 blocks left' in error.read()
+            else:
+                raise AssertionError('Accepted incomplete Knots history')
+            assert not (root/'wallet/mnemonic').exists()
+            assert not (root/'wallet/config.toml').exists()
+            node.pruned = True
+            try:
+                index.sync()
+            except RpcError as error:
+                assert error.code == -28
+            assert check() == dict(ready=False, state='waiting_for_block')
+            node.pruned = False
+            index.sync(limit=1)
+            assert check() == dict(ready=False, state='indexing', remaining=1)
+            node.genesis = 'aa'*32
+            assert check() == dict(ready=False, state='mismatch')
+            node.genesis = Knots.genesis
+            index.sync()
+            assert check() == dict(ready=True)
+            node.native_index = True
+            assert check() == dict(ready=True)
+            node.syncing = True
+            assert check() == dict(ready=False, state='syncing')
+            node.syncing = False
+            node.header = '00'*80
+            assert check() == dict(ready=False, state='mismatch')
+            assert api('v1/wallet')['fingerprint'] is None
+            assert not (root/'wallet/mnemonic').exists()
+    print('PASS installed Knots preflight, private history progress and fail-closed checks')
+
+
+class RegtestKnots:
+    """An empty regtest chain for the initial wallet scan."""
+    def call(self, method, params=()):
+        if method == 'getblockchaininfo':
+            return dict(chain='regtest', blocks=0, headers=0, bestblockhash=GENESIS, bits='207fffff',
+                        target='00'*32, difficulty=1, time=1, mediantime=1, verificationprogress=1,
+                        initialblockdownload=False, chainwork='00'*32, size_on_disk=1, pruned=False, warnings=[])
+        if method == 'getblock':
+            return dict(hash=GENESIS, tx=[], height=0, confirmations=1, size=285, weight=1140, version=1,
+                        merkleroot='00'*32, time=1296688602, nonce=2, bits='207fffff', difficulty=1,
+                        chainwork='01', nTx=0)
+        return {'getblockheader':'00'*164, 'getblockhash':GENESIS, 'getbestblockhash':GENESIS,
+                'getblockcount':0, 'getnetworkinfo':{'version':290000}, 'getindexinfo':{},
+                'getrawmempool':[], 'estimatesmartfee':{'feerate':0.00004, 'blocks':2}}.get(method)
+
+
+def exercise_knots_creation(binary, address):
+    with knots_adapter(RegtestKnots(), 0) as (root, env, index, connect):
+        connect()
+        body = dict(network='regtest', ark_server=address, force=False, chain_source='platform',
+                    seed_generation={'method':'system', 'words':24})
+        with daemon(binary, root/'wallet', env) as api:
+            try:
+                api('v1/wallet/create-with-entropy', body)
+            except HTTPError as error:
+                assert b'transaction history is incomplete' in error.read()
+            else:
+                raise AssertionError('Accepted empty index')
+            assert not (root/'wallet/mnemonic').exists()
+            assert index.sync()['synced']
+            created = api('v1/wallet/create-with-entropy', body)['fingerprint']
+            assert created and api('v1/wallet/identity')['segwit_account']
+        with daemon(binary, root/'wallet', env) as api:
+            assert api('v1/wallet')['fingerprint'] == created
+    print('PASS regtest RPC wallet creation after sync and restart')
 
 
 def exercise(binary, platform, layout, body):
@@ -126,11 +265,13 @@ if __name__ == '__main__':
     os.umask(0o077)
     binary = Path(sys.argv[1]).resolve(strict=True)
     assert binary.is_file() and binary.name == 'paperclip-walletd'
+    exercise_knots(binary)
     with subprocess.Popen(['node', 'scripts/setup-ark-fixture.cjs'], cwd=ROOT,
                           stdout=subprocess.PIPE, text=True) as ark:
         try:
             address = ark.stdout.readline().strip()
             assert address.startswith('http://127.0.0.1:')
+            exercise_knots_creation(binary, address)
             with local_chain() as chain:
                 body = dict(network='regtest', ark_server=address, force=False,
                             chain_source={'esplora': {'url': chain}},

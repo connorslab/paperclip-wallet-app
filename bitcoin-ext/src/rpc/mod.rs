@@ -577,12 +577,38 @@ pub fn create_client(
 #[cfg(feature = "rpc-async")]
 #[derive(Debug, thiserror::Error)]
 pub enum TxindexError {
-	#[error("failed to getindexinfo from bitcoind")]
+	#[error("could not check the node's transaction history")]
 	Rpc(#[from] AsyncClientError),
 	#[error("txindex is not enabled. Run bitcoind with txindex = 1")]
 	NotEnabled,
+	#[error("Knots is still syncing. Wait for it to finish before setting up your wallet.")]
+	Syncing,
+	#[error("Paperclip is indexing Knots history ({remaining} blocks left). Keep both apps running and check again before creating a wallet.")]
+	Indexing { remaining: u64 },
+	#[error("Knots needs a historical block. Check its connection to full peers and wait for indexing to finish.")]
+	WaitingForBlock,
 	#[error("transaction history is incomplete, stale, or from a different chain")]
 	Incomplete,
+}
+
+/// Read-only preflight for the package-managed XBT connection. Wallet creation
+/// independently repeats the transaction index checks against the current tip.
+#[cfg(feature = "rpc-async")]
+pub async fn check_installed_xbt_node(url: String, cookie: String) -> Result<(), TxindexError> {
+	let auth = bitcoind_async_client::Auth::CookieFile(cookie.into());
+	let rpc = AsyncClient::new(url, auth, Some(1), None, Some(5))?;
+	let chain: serde_json::Value = rpc.call_raw("getblockchaininfo", &[]).await?;
+	if chain["chain"].as_str() != Some("main") {
+		return Err(TxindexError::Incomplete);
+	}
+	if chain["initialblockdownload"].as_bool() != Some(false) {
+		return Err(TxindexError::Syncing);
+	}
+	let header: String = rpc.call_raw("getblockheader", &[chain["bestblockhash"].clone(), false.into()]).await?;
+	if header.len() != 328 || !header.bytes().all(|b| b.is_ascii_hexdigit()) {
+		return Err(TxindexError::Incomplete);
+	}
+	rpc.require_txindex().await
 }
 
 /// How the async client reports a JSON-RPC `result` of `null`.
@@ -642,10 +668,7 @@ impl BitcoinAsyncRpcExt for AsyncClient {
 		let history: serde_json::Value = self.call_raw("getpaperclipindexinfo", &[]).await?;
 		let chain: serde_json::Value = self.call_raw("getblockchaininfo", &[]).await?;
 		let genesis: String = self.call_raw("getblockhash", &[0.into()]).await?;
-		if !pruned_history_ready(&history, &chain, &genesis) {
-			return Err(TxindexError::Incomplete);
-		}
-		Ok(())
+		check_pruned_history(&history, &chain, &genesis)
 	}
 
 	async fn try_get_tx_out(
@@ -669,27 +692,41 @@ impl BitcoinAsyncRpcExt for AsyncClient {
 /// A scoped index must cover all activated XBT history. Unknown transactions
 /// remain errors, so a missing historical record is never proof of absence.
 #[cfg(feature = "rpc-async")]
-fn pruned_history_ready(history: &serde_json::Value, chain: &serde_json::Value, genesis: &str) -> bool {
+fn check_pruned_history(history: &serde_json::Value, chain: &serde_json::Value, genesis: &str) -> Result<(), TxindexError> {
 	let latest_origin = match chain["chain"].as_str() {
 		Some("main") => 961_640,
 		Some("regtest") => 0,
-		_ => return false,
+		_ => return Err(TxindexError::Incomplete),
 	};
-	history["version"].as_u64() == Some(1)
-		&& history["first_height"].as_u64().is_some_and(|h| h <= latest_origin)
-		&& history["synced"].as_bool() == Some(true)
-		&& chain["initialblockdownload"].as_bool() == Some(false)
-		&& history["genesis"].as_str() == Some(genesis)
-		&& history["best_block_hash"].as_str().is_some()
-		&& history["best_block_hash"] == chain["bestblockhash"]
-		&& history["best_block_height"].as_u64().is_some()
-		&& history["best_block_height"] == chain["blocks"]
-		&& history["unknown_transactions"].as_str() == Some("error")
+	let first = history["first_height"].as_u64().ok_or(TxindexError::Incomplete)?;
+	let indexed = history["best_block_height"].as_u64().ok_or(TxindexError::Incomplete)?;
+	let tip = chain["blocks"].as_u64().ok_or(TxindexError::Incomplete)?;
+	if history["version"].as_u64() != Some(1) || first > latest_origin
+		|| chain["initialblockdownload"].as_bool() != Some(false)
+		|| history["genesis"].as_str() != Some(genesis)
+		|| history["unknown_transactions"].as_str() != Some("error")
+	{
+		return Err(TxindexError::Incomplete);
+	}
+	// Before the first block the adapter reports first_height - 1 and no hash.
+	if history["synced"].as_bool() == Some(false) && indexed < tip && indexed >= first.saturating_sub(1) {
+		if history["waiting_for_block"].as_bool() == Some(true) {
+			return Err(TxindexError::WaitingForBlock);
+		}
+		return Err(TxindexError::Indexing { remaining: tip - indexed });
+	}
+	if history["synced"].as_bool() != Some(true) || history["waiting_for_block"].as_bool() == Some(true)
+		|| indexed != tip || indexed < first
+		|| history["best_block_hash"].as_str().is_none() || history["best_block_hash"] != chain["bestblockhash"]
+	{
+		return Err(TxindexError::Incomplete);
+	}
+	Ok(())
 }
 
 #[cfg(all(test, feature = "rpc-async"))]
 mod pruned_tests {
-	use super::pruned_history_ready;
+	use super::{check_pruned_history, TxindexError};
 	use serde_json::json;
 
 	#[test]
@@ -697,7 +734,7 @@ mod pruned_tests {
 		let chain = json!({"chain":"main", "blocks":975000, "bestblockhash":"tip", "initialblockdownload":false});
 		let history = json!({"version":1, "first_height":961640, "synced":true,
 			"genesis":"genesis", "best_block_height":975000, "best_block_hash":"tip", "unknown_transactions":"error"});
-		assert!(pruned_history_ready(&history, &chain, "genesis"));
+		assert!(check_pruned_history(&history, &chain, "genesis").is_ok());
 		for (key, value) in [
 			("first_height", json!(961641)), ("synced", json!(false)),
 			("genesis", json!("other")), ("best_block_hash", json!("stale")),
@@ -705,9 +742,22 @@ mod pruned_tests {
 			("unknown_transactions", json!("absent")),
 		] {
 			let mut bad = history.clone(); bad[key] = value;
-			assert!(!pruned_history_ready(&bad, &chain, "genesis"), "{key}");
+			assert!(matches!(check_pruned_history(&bad, &chain, "genesis"), Err(TxindexError::Incomplete)), "{key}");
 		}
-		assert!(!pruned_history_ready(&json!({}), &chain, "genesis"));
+		assert!(check_pruned_history(&json!({}), &chain, "genesis").is_err());
+		let mut behind = history;
+		behind["synced"] = json!(false);
+		behind["best_block_height"] = json!(961639);
+		behind["best_block_hash"] = json!(null);
+		assert!(matches!(check_pruned_history(&behind, &chain, "genesis"),
+			Err(TxindexError::Indexing { remaining: 13361 })));
+		assert!(matches!(check_pruned_history(&behind, &chain, "other"), Err(TxindexError::Incomplete)));
+		behind["best_block_height"] = json!(974999);
+		behind["best_block_hash"] = json!("previous");
+		assert!(matches!(check_pruned_history(&behind, &chain, "genesis"),
+			Err(TxindexError::Indexing { remaining: 1 })));
+		behind["waiting_for_block"] = json!(true);
+		assert!(matches!(check_pruned_history(&behind, &chain, "genesis"), Err(TxindexError::WaitingForBlock)));
 	}
 }
 

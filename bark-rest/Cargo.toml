@@ -14,7 +14,7 @@ swagger-ui = []
 # Embed and serve the bark-web SPA from the directory the BARK_WEB_DIST env
 # var points at during the build. Without the var no web UI is served.
 # See `src/web.rs`.
-web-ui = ["dep:toml", "bark-wallet/electrum", "dep:rust-embed", "dep:reqwest", "dep:rustls", "dep:tempfile", "dep:rustix", "bark-wallet/sqlite"]
+web-ui = ["dep:toml", "bark-wallet/electrum", "bark-bitcoin-ext/rpc-async", "dep:rust-embed", "dep:reqwest", "dep:rustls", "dep:tempfile", "dep:rustix", "bark-wallet/sqlite"]
 
 [dependencies]
 toml = { workspace = true, optional = true }

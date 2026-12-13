@@ -289,7 +289,32 @@ class PrunedTests(unittest.TestCase):
         with self.assertRaises(module.RpcError):
             self.index.sync()
         self.assertFalse(self.index.info()['synced'])
+        self.assertTrue(self.index.info()['waiting_for_block'])
         self.assertEqual(self.index.tip()[0], 0)
+        self.node.peers = [{'id': 4, 'services': '9'}]
+        self.assertTrue(self.index.sync()['synced'])
+        self.assertFalse(self.index.info()['waiting_for_block'])
+
+    def test_next_attempt_can_reach_a_fourth_archival_peer(self):
+        self.node.peers = [{'id': i, 'services': '9'} for i in range(4)]
+        self.node.unavailable.add('a0')
+        attempts = []
+        call = self.node.call
+
+        def limited(method, args=()):
+            if method == 'getblockfrompeer':
+                attempts.append(args[1])
+                if args[1] != 3:
+                    raise module.RpcError(-1, 'Unavailable')
+            return call(method, args)
+
+        self.node.call = limited
+        with self.assertRaises(module.RpcError):
+            self.index.sync()
+        self.assertEqual(attempts, [0, 1, 2])
+        self.assertFalse(self.index.info()['synced'])
+        self.assertTrue(self.index.sync()['synced'])
+        self.assertEqual(attempts, [0, 1, 2, 3])
 
     def test_restart_keeps_index_and_rejects_different_origin(self):
         self.index.sync()
