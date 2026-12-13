@@ -1,7 +1,7 @@
-name: Check 0.2.1 desktop installers against previous signed releases
+name: Check 0.2.2 desktop installers against previous signed releases
 on:
   push:
-    branches: [codex/verify-desktop-beta-6]
+    branches: [codex/verify-desktop-beta-8]
 permissions:
   contents: write
 jobs:
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
+        os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
@@ -21,16 +21,16 @@ jobs:
           set -euo pipefail
           if [[ "$RUNNER_OS" = Windows ]];then
             ext=windows-x64.exe
-            old=4309a0b1a215de0dc71f91e0b78afd00ec4e2ba22e61adbaedb2c6735307d577
-            new=25607cf86fdaefe83cef3be80faf8dd90891fb7197de83377a3cc5cc2381a879
+            old=25607cf86fdaefe83cef3be80faf8dd90891fb7197de83377a3cc5cc2381a879
+            new=45d8c7c988bccf51b862255e5ddd84f2a48dc4fbfb6b0ff180b6098288394f89
           else
             ext=linux-amd64.deb
-            old=7cd209832975f7f17607d061d7ad96dd699980c3ab8f7a84fb41588aeea5f9bb
-            new=ad1e030adabe39deb5b62181b61a1d9cb0e708fcbf6967cbe29d369fb2239918
+            old=ad1e030adabe39deb5b62181b61a1d9cb0e708fcbf6967cbe29d369fb2239918
+            new=b77259146e2e0a4df449fabd6ae9f5bd11079200ac4d1d58e38002f60ad1ff3b
           fi
-          gh release download v0.10.0-beta.2 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.0-$ext"
           gh release download v0.10.0-beta.6 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.1-$ext"
-          printf '%s  %s\n' "$old" "Paperclip-Wallet-0.2.0-$ext" "$new" "Paperclip-Wallet-0.2.1-$ext" | sha256sum -c -
+          gh release download v0.10.0-beta.8 -R "$GITHUB_REPOSITORY" -p "Paperclip-Wallet-0.2.2-$ext"
+          printf '%s  %s\n' "$old" "Paperclip-Wallet-0.2.1-$ext" "$new" "Paperclip-Wallet-0.2.2-$ext" | sha256sum -c -
       - name: Verify publisher and test signed installation, upgrade, reinstall and removal
         if: runner.os == 'Windows'
         shell: pwsh
@@ -48,7 +48,7 @@ jobs:
             if ($proc.ExitCode -ne 0) { throw 'Installer failed' }
             if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $expected) { throw 'User data changed' }
           }
-          foreach ($version in '0.2.0','0.2.1','0.2.1') {
+          foreach ($version in '0.2.1','0.2.2','0.2.2') {
             $exe = Join-Path $PWD "Paperclip-Wallet-$version-windows-x64.exe"
             $signature = Get-AuthenticodeSignature -FilePath $exe
             $leaf = $signature.SignerCertificate.GetCertHashString('SHA256')
@@ -69,9 +69,11 @@ jobs:
             foreach ($file in 'PaperclipLauncher.exe','paperclip-walletd.exe','PaperclipJars\PaperclipJars.exe','PaperclipTor\tor\tor.exe','runtime.json') {
               if (!(Test-Path (Join-Path $install $file))) { throw "Missing $file" }
             }
-            if ($version -eq '0.2.1') {
+            if ($version -eq '0.2.2') {
               $bytes = [IO.File]::ReadAllBytes((Join-Path $install 'paperclip-walletd.exe'))
-              if (![Text.Encoding]::ASCII.GetString($bytes).Contains('desktop-node')) { throw 'Missing node endpoint' }
+              $text = [Text.Encoding]::ASCII.GetString($bytes)
+              if (!$text.Contains('payment-immature')) { throw 'Missing CBM notice' }
+              if (!$text.Contains('segwit_account')) { throw 'Missing SegWit account capability' }
             }
           }
           Run-CheckedInstaller (Join-Path $install 'unins000.exe')
@@ -85,13 +87,13 @@ jobs:
           export XDG_DATA_HOME=$tmp
           mkdir "$tmp/paperclip"
           echo 'test marker' >"$tmp/paperclip/probe"
-          for v in 0.2.0 0.2.1;do
+          for v in 0.2.1 0.2.2;do
             sudo dpkg -i "Paperclip-Wallet-$v-linux-amd64.deb"
             test "$(dpkg-query -W -f='${Version}' paperclip-wallet)" = "$v"
             paperclip-wallet --help
             grep -qx 'test marker' "$tmp/paperclip/probe"
           done
-          grep -aq desktop-node /usr/lib/paperclip-wallet/bin/paperclip-walletd
+          grep -aq segwit_account /usr/lib/paperclip-wallet/bin/paperclip-walletd
           sudo dpkg -r paperclip-wallet
           test ! -e /usr/bin/paperclip-wallet
           grep -qx 'test marker' "$tmp/paperclip/probe"
