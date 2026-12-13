@@ -54,6 +54,16 @@ jobs:
             $leaf = $signature.SignerCertificate.GetCertHashString('SHA256')
             if ($leaf -ne '50584a1e0f5445accb33b3742a7764475cff461daf65d33ad7635d397c866ca8') { throw 'Unexpected Windows signer' }
             if (!$signature.TimeStamperCertificate -or $signature.Status -eq 'HashMismatch') { throw 'Invalid timestamp or corrupted EXE' }
+            $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
+            $null = $chain.Build($signature.SignerCertificate)
+            $trust = ($chain.ChainStatus.Status -join ',')
+            Write-Output "Authenticode policy $($signature.StatusMessage) and chain $trust"
+            if ($trust -ne 'UntrustedRoot') { throw "Unexpected default trust result $trust" }
+            $chain.ChainPolicy.TrustMode = 'CustomRootTrust'
+            $null = $chain.ChainPolicy.CustomTrustStore.Add($signature.SignerCertificate)
+            if (!$chain.Build($signature.SignerCertificate)) { throw 'Pinned publisher verification failed' }
+            $tsa = [Security.Cryptography.X509Certificates.X509Chain]::new()
+            if (!$tsa.Build($signature.TimeStamperCertificate)) { throw 'Timestamp certificate chain failed' }
             Write-Output "$version publisher $leaf, default trust $($signature.Status), timestamp $($signature.TimeStamperCertificate.Subject)"
             Run-CheckedInstaller $exe
             foreach ($file in 'PaperclipLauncher.exe','paperclip-walletd.exe','PaperclipJars\PaperclipJars.exe','PaperclipTor\tor\tor.exe','runtime.json') {
